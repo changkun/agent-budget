@@ -1,0 +1,14 @@
+The current directory holds a program, started with: python {entry}
+It was just changed to the specification below, and some checks fail. Fix the program so that
+they pass. Behavior that already works must keep working.
+
+Python 3.13 with these packages is installed; no others can be installed and there is no
+internet access: {packages}
+
+Failing checks:
+
+{failures}
+
+Specification:
+
+{spec}

@@ -1,0 +1,12 @@
+{intro}
+
+Work in the current directory. The program is started with: python {entry}
+You may use any number of files and modules.
+
+Python 3.13 with these packages is installed; no others can be installed and there is no
+internet access: {packages}
+
+Implement everything in the specification below. When you are done, `python {entry}` must
+behave as specified.
+
+{spec}

@@ -1,0 +1,65 @@
+# SlopCodeBench experiment. Fixed before the paid runs; see PLAN-redo.md.
+problems_repo = "https://github.com/gabeorlanski/scb-problems"
+problems_commit = "9cd9ca3a51c3d3e2a99d2488a25baf73a2204451"
+problems_dir = "/srv/slopcode/problems"      # outside every agent sandbox
+venv = "/opt/slopcode-venv"
+grade_timeout_s = 900
+work_root = "/srv/slopcode/run"              # states, transcripts, ledger
+mirror_dir = ""                              # clone of the private data repository; required
+workers = 4
+effort = "medium"
+session_timeout_s = 1800
+cap_usd = 200.0
+allowed_hosts = ["api.anthropic.com:443"]
+
+# How the CLI logs in inside the sandbox. "" = not decided, runs refuse to start.
+# "proxy-key": an API key stored in the cloud environment's settings for api.anthropic.com;
+# the session's proxy adds it to requests, so it never enters a sandbox.
+[auth]
+mode = ""
+
+# short name: model id, runaway limit per session, first estimate of one step (USD)
+[models.haiku]
+id = "claude-haiku-5-5"
+guard_usd = 0.60
+step_usd = 0.07
+
+[models.sonnet]
+id = "claude-sonnet-5-6"
+guard_usd = 4.00
+step_usd = 0.50
+
+[estimate]
+repair = 0.25      # half of the steps need a repair at half the cost of a step
+refactor = 3.0     # one refactoring in units of a step
+
+# USD per million tokens, https://platform.claude.com/docs/en/about-claude/pricing, 2026-12-23
+[prices."claude-sonnet-5-6"]
+input = 2.0
+cache_write_5m = 2.5
+cache_write_1h = 4.0
+cache_read = 0.10
+output = 10.0
+
+[prices."claude-haiku-5-5"]
+input = 0.10
+cache_write_5m = 0.125
+cache_write_1h = 0.20
+cache_read = 0.01
+output = 0.50
+[prices."claude-haiku-5-5".above_tier]       # prompts over 100,000 tokens
+input = 0.50
+cache_write_5m = 0.625
+cache_write_1h = 1.0
+cache_read = 0.05
+output = 2.50
+
+# problem = step after which the chain forks (PLAN-redo.md section 4.2)
+[forks]
+cfgpipe = 2
+textdrop = 2
+mvvault = 2
+sheeteval = 3
+forge = 3
+meshctl = 2
+circuit_eval = 3

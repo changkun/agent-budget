@@ -1,0 +1,2 @@
+The current directory holds a working program. Extend it to the specification below. Behavior
+that the specification does not change must keep working.

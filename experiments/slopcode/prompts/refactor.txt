@@ -1,0 +1,9 @@
+The current directory holds a working program, started with: python {entry}
+
+Refactor it to remove duplicated code and to split overly large files and functions into
+cohesive modules. Do not change behavior, and keep `python {entry}` as the way to start it.
+
+Python 3.13 with these packages is installed; no others can be installed and there is no
+internet access: {packages}
+
+Before you finish, make sure the program still behaves as before.
