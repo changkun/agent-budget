@@ -4,7 +4,8 @@ FULL runs cover all checks up to each step, NEW runs only the checks a step intr
 data/reference_checks.json: per step, times, checks per group, and [failures, runs] of every
 check that failed. data/void_checks.json: checks that are not counted. A check the reference
 always fails at a step is void there (a later step changed the behavior on purpose). A check
-it fails only sometimes depends on timing and is void at every step.
+it fails only sometimes depends on timing and is void at every step. Results are added to
+those of earlier invocations; delete both files to start over.
 
     python3 experiments/slopcode/check_references.py FULL NEW [problem ...]
 """
@@ -45,6 +46,15 @@ def main(full: int, new: int, names: list[str]) -> int:
                 e["checks"] = dict(sorted(Counter(c.group for c in g.checks).items()))
             ran.update((n, s, c.id) for c in g.checks)
             failed.update((n, s, c.id) for c in g.checks if not c.passed)
+    data = HERE / "data"
+    data.mkdir(exist_ok=True)
+    before = data / "reference_checks.json"
+    for n, steps in (json.loads(before.read_text()) if before.exists() else {}).items():
+        for s, e in steps.items() if n in names else ():
+            info[n][int(s)]["errors"] += e["errors"]
+            for check, (k, runs) in e.get("failed", {}).items():
+                failed[n, int(s), check] += k
+                ran[n, int(s), check] += runs
     void: dict = {n: {s: set() for s in info[n]} for n in names}
     for n in names:
         for (m, s, check), k in failed.items():
@@ -55,8 +65,6 @@ def main(full: int, new: int, names: list[str]) -> int:
             for t in range(origin, size[n] + 1) if k < ran[m, s, check] else [s]:
                 void[n][t].add(check)
     out = {n: {s: sorted(v) for s, v in steps.items() if v} for n, steps in void.items()}
-    data = HERE / "data"
-    data.mkdir(exist_ok=True)
     for name, new_part in (("reference_checks", info), ("void_checks", out)):
         path = data / f"{name}.json"
         old = json.loads(path.read_text()) if path.exists() else {}

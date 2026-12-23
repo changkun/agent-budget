@@ -1,0 +1,29 @@
+{
+ "cfgpipe": {
+  "6": [
+   "test_checkpoint_6.py::test_secondary_batch_monitoring",
+   "test_checkpoint_6.py::test_secondary_failure_baseline[multi-error]",
+   "test_checkpoint_6.py::test_secondary_failure_baseline[single-error]",
+   "test_checkpoint_6.py::test_secondary_parse_skipped",
+   "test_checkpoint_6.py::test_secondary_partial_failure",
+   "test_checkpoint_6.py::test_secondary_prefix_monitoring",
+   "test_checkpoint_6.py::test_secondary_recovery_no_event"
+  ]
+ },
+ "textdrop": {},
+ "mvvault": {},
+ "sheeteval": {},
+ "forge": {},
+ "meshctl": {
+  "6": [
+   "test_checkpoint_1.py::test_runtime_zero_version"
+  ],
+  "7": [
+   "test_checkpoint_1.py::test_runtime_zero_version"
+  ],
+  "8": [
+   "test_checkpoint_1.py::test_runtime_zero_version"
+  ]
+ },
+ "circuit_eval": {}
+}

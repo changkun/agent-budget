@@ -279,6 +279,33 @@ class ToyExperiment(unittest.TestCase):
         out = slop.schedule(r, items, None, say=lambda s: None)
         self.assertEqual((out["done"], out["skipped"], out["stopped"]), (6, ["good-toy-s2:p1"], ""))
 
+    def test_no_two_sessions_start_with_the_same_text(self):
+        prompts = []
+        original = session.run
+        self.addCleanup(setattr, session, "run", original)
+        session.run = lambda prompt, *a, **kw: prompts.append(prompt) or original(prompt, *a, **kw)
+        self.finish("good")
+        self.assertEqual(len({p[:14] for p in prompts}), len(prompts))
+        self.assertLess(len({p.split("\n", 2)[2] for p in prompts}), len(prompts))   # same task text
+
+    def test_refactoring_that_breaks_behavior_is_undone_but_paid(self):
+        _, _, steps, sessions = self.finish("breaker")
+        self.assertEqual((steps["r"]["reverted"], steps["r"]["first_broken"], steps["r"]["final_broken"]),
+                         ("1", "1", "0"))
+        self.assertEqual(steps["r"]["files"], "1")
+        self.assertIn("refactor", {s["role"] for s in sessions})
+
+    def test_refactoring_that_hangs_is_undone_not_repeated(self):
+        self.cfg["grade_timeout_s"] = 4
+        _, _, steps, sessions = self.finish("hanger")
+        self.assertEqual(steps["r"]["reverted"], "1")
+        self.assertEqual(steps["r"]["first_core_pass"], "0")
+        self.assertEqual(sum(s["role"] == "refactor" for s in sessions), 1)
+
+    def test_module_named_like_a_standard_one_does_not_break_grading(self):
+        _, _, steps, _ = self.finish("namer")
+        self.assertEqual(steps["a3"]["final_core_pass"], "1")
+
     def test_unstable_check_needs_two_failures(self):
         tests = self.tmp / "problems" / "toy" / "tests"
         (tests / "test_checkpoint_1.py").write_text(
