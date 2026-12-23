@@ -13,7 +13,7 @@ from agentbudget.gate import Gate
 from agentbudget.ledger import CapReached, Ledger
 from agentbudget.pricing import Usage, UsageError, cost, session_usage
 from agentbudget.sandbox import Sandbox
-from agentbudget.scheduler import Job, Scheduler
+from agentbudget.scheduler import Job, Scheduler, Skip
 from agentbudget.store import Store
 
 PRICES = {"m": {"input": 2.0, "cache_write_5m": 2.5, "cache_write_1h": 4.0, "cache_read": 0.1,
@@ -55,7 +55,7 @@ class SessionReading(unittest.TestCase):
         self.assertAlmostEqual(s.usd, (2 * 2 + 150 * 4 + 2100 * 0.1 + 400 * 10) / 1e6)
 
     def test_mismatch_is_not_a_result_but_keeps_its_cost(self):
-        with self.assertRaises(session.Unavailable) as e:
+        with self.assertRaises(session.SessionError) as e:
             session.read(lines(request("a", 1, 100, 1000, 5), result(9, 100, 1000, 5, usd=0.7)),
                          "", model="m", prices=PRICES)
         self.assertEqual(e.exception.usd, 0.7)
@@ -71,8 +71,28 @@ class SessionReading(unittest.TestCase):
             with self.assertRaises(session.Unavailable):
                 session.read(lines(result(0, 0, 0, 0, usd=0, is_error=True, result=text)), "",
                              model="m", prices=PRICES)
-        with self.assertRaises(session.Unavailable):
-            session.read([], "command failed", model="m", prices=PRICES)
+
+    def test_errors_that_waiting_does_not_cure(self):
+        for text in ("API Error: response exceeded the 128000 output token maximum",
+                     "API Error: 400 output blocked by content filtering policy"):
+            with self.assertRaises(session.SessionError) as e:
+                session.read(lines(request("a", 1, 0, 0, 5), result(1, 0, 0, 5, usd=1.6, is_error=True,
+                                                                  result=text)), "", model="m", prices=PRICES)
+            self.assertNotIsInstance(e.exception, session.Unavailable)
+            self.assertEqual(e.exception.usd, 1.6)
+
+    def test_death_without_a_result_is_never_a_result(self):
+        with self.assertRaises(session.SessionError) as e:
+            session.read(lines(request("a", 1, 10, 20, 3)), "Killed", model="m", prices=PRICES)
+        self.assertIsNone(e.exception.usd)                 # unknown: the caller charges the limit
+        with self.assertRaises(session.Unavailable) as e:
+            session.read([], "", model="m", prices=PRICES, stopped="timeout", guard_usd=2)
+        self.assertEqual(e.exception.usd, 0)
+
+    def test_timeout_costs_its_limit(self):
+        s = session.read(lines(request("a", 1, 10, 20, 3)), "", model="m", prices=PRICES,
+                         stopped="timeout", guard_usd=2)
+        self.assertEqual((s.usd, s.exact, s.stopped), (2, False, "timeout"))
 
     def test_a_normal_answer_that_mentions_limits_is_fine(self):
         s = session.read(lines(request("a", 1, 0, 0, 5),
@@ -92,7 +112,7 @@ class SessionReading(unittest.TestCase):
 
 class LedgerRules(Temp):
     def test_parallel_reservations_cannot_pass_the_cap(self):
-        led, ok = Ledger(self.tmp / "l.jsonl", 10.0), []
+        led, ok = Ledger(self.tmp / "l.jsonl", 10.0, poll_s=0.001), []
 
         def worker():
             for _ in range(20):
@@ -111,10 +131,21 @@ class LedgerRules(Temp):
         self.assertGreaterEqual(len(ok), 5)
         self.assertEqual(led.reserved(), {})
 
-    def test_open_reservation_survives_reopening(self):
-        Ledger(self.tmp / "l", 10).reserve(9)
+    def test_open_reservation_blocks_until_settled(self):
+        led = Ledger(self.tmp / "l", 10, poll_s=0.01)
+        rid = led.reserve(9)
+        threading.Timer(0.1, lambda: led.settle(rid, 1)).start()
+        t0 = time.time()
+        led.reserve(5)
+        self.assertGreater(time.time() - t0, 0.05)
         with self.assertRaises(CapReached):
-            Ledger(self.tmp / "l", 10).reserve(2)
+            led.reserve(9.5)
+
+    def test_crash_leftovers_are_charged_in_full(self):
+        rid = Ledger(self.tmp / "l", 10).reserve(4)
+        led = Ledger(self.tmp / "l", 10)
+        self.assertEqual(led.settle_all_open("crash"), {rid: 4})
+        self.assertEqual((led.spent(), led.reserved()), (4, {}))
 
 
 class States(Temp):
@@ -193,6 +224,22 @@ class Scheduling(Temp):
 
         self.assertEqual(self.go([Job("a", flaky)])["done"], 1)
         self.assertEqual(len(tries), 3)
+
+    def test_paid_attempts_are_limited(self):
+        tries = []
+
+        def costly():
+            tries.append(1)
+            raise session.Unavailable("overloaded", 1.5)
+
+        out = self.go([Job("a", costly), Job("b", lambda: None)])
+        self.assertEqual((len(tries), out["done"], out["failed"]), (2, 1, ["a"]))
+
+    def test_skipped_job_and_its_dependents_are_left_out(self):
+        def no():
+            raise Skip("too expensive")
+        out = self.go([Job("a", no), Job("b", lambda: 1 / 0, ("a",)), Job("c", lambda: None)])
+        self.assertEqual((out["done"], out["skipped"], out["failed"]), (1, ["a"], []))
 
     def test_error_blocks_only_dependents_and_cap_stops(self):
         out = self.go([Job("bad", lambda: 1 / 0), Job("next", lambda: None, ("bad",)),

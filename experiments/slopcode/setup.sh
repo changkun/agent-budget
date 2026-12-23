@@ -3,7 +3,7 @@
 # Paths can be overridden for testing: SLOPCODE_VENV, SLOPCODE_DIR.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-venv=${SLOPCODE_VENV:-/opt/slopcode-venv}
+venv=${SLOPCODE_VENV:-/opt/venv}
 dir=${SLOPCODE_DIR:-/srv/slopcode}
 repo=$(sed -n 's/^problems_repo = "\(.*\)"/\1/p' "$here/config.toml")
 commit=$(sed -n 's/^problems_commit = "\(.*\)"/\1/p' "$here/config.toml")

@@ -61,11 +61,11 @@ class SlopTask:
         """
         first = self.grade_once(state, step)
         failed = [c.id for c in first.checks if not c.passed]
-        if first.error or not failed or len(failed) > CONFIRM_LIMIT:
+        if first.error or first.cut_off or not failed or len(failed) > CONFIRM_LIMIT:
             return first
         second = self.grade_once(state, step, only=failed)
-        if second.error:
-            return second
+        if second.error or second.cut_off:
+            return first
         again = {c.id: c for c in second.checks}
         checks = [again.get(c.id, c) if not c.passed else c for c in first.checks]
         return Grade(checks, first.seconds + second.seconds)
@@ -83,34 +83,45 @@ class SlopTask:
         try:
             shutil.copytree(state, tmp / "work", ignore=IGNORE, symlinks=True)
             (tmp / "out").mkdir()
-            env = {"PATH": f"{venv}/bin:/usr/bin:/bin", "GRADE_OUT": "/grade/out/r.json",
-                   # some fixtures copy only the entry file; this keeps the other modules of a
-                   # program that is split into several files importable
-                   "PYTHONPATH": f"{WORK}:/grade/plugin", "PYTHONDONTWRITEBYTECODE": "1"}
+            env = {"PATH": f"{venv}/bin:/usr/bin:/bin", "GRADE_OUT": "/grade/out/r.jsonl",
+                   "PYTHONPATH": "/grade/plugin", "PYTHONDONTWRITEBYTECODE": "1"}
             if only:
                 (tmp / "out" / "only.json").write_text(json.dumps(only))
                 env["GRADE_ONLY"] = "/grade/out/only.json"
             box = Sandbox(tmp / "work", ro=((venv, venv), (str(self.dir / "tests"), "/grade/tests"),
                                             (str(HERE / "grade_plugin.py"), "/grade/plugin/grade_plugin.py")),
                           rw=((str(tmp / "out"), "/grade/out"),), env=env)
-            files = [f"/grade/tests/test_checkpoint_{i}.py" for i in range(1, step + 1)]
+            files = [f"/grade/tests/test_checkpoint_{i}.py"
+                     for i in range(step if new_only else 1, step + 1)]
             t0 = time.time()
-            res = box.run([f"{venv}/bin/python", "-m", "pytest", "-q", "-p", "grade_plugin",
+            # -P: /work, the current directory, must not be on pytest's own import path
+            res = box.run([f"{venv}/bin/python", "-P", "-m", "pytest", "-q", "-p", "grade_plugin",
                            "-p", "no:cacheprovider", "--rootdir", "/grade/tests", "--tb", "no",
                            f"--timeout={self.timeout}", *files,
                            f"--entrypoint=python {WORK}/{self.entry}",
                            f"--checkpoint=checkpoint_{step}"], self.cfg["grade_timeout_s"])
             seconds = time.time() - t0
-            out = tmp / "out" / "r.json"
-            if res.returncode not in (0, 1) or not out.exists():
+            out = tmp / "out" / "r.jsonl"
+            cut_off = res.returncode == 124
+            if not out.exists() or not (cut_off or res.returncode in (0, 1)):
                 return Grade([], seconds, f"exit {res.returncode}: {(res.stdout + res.stderr)[-1500:]}")
+            lines = out.read_text().splitlines()
+            records = {r["id"]: r for r in json.loads(lines[0])}
+            for line in lines[1:]:
+                try:
+                    r = json.loads(line)
+                except ValueError:          # the last line can be cut off
+                    continue
+                records[r["id"]] = r
             checks = []
-            for r in json.loads(out.read_text()):
+            for r in records.values():
                 if r["outcome"] == "skipped" or (drop_void and r["id"] in self.void.get(step, ())):
                     continue
                 group = "regression" if r["step"] < step else r["kind"]
-                checks.append(Check(r["id"], r["step"], group, r["outcome"] == "passed",
-                                    r["message"], r["commands"]))
-            return Grade(checks, seconds)
+                message = r["message"] or ("not reached: the program was too slow or did not end"
+                                           if r["outcome"] == "notrun" else "")
+                checks.append(Check(r["id"], r["step"], group, r["outcome"] == "passed", message,
+                                    r["commands"]))
+            return Grade(checks, seconds, cut_off=cut_off)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)

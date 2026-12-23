@@ -1,16 +1,28 @@
-"""pytest plugin, runs inside the grading sandbox: writes one JSON record per test.
+"""pytest plugin, runs inside the grading sandbox: writes one JSON line per check.
 
-A record holds what an agent may see after a failure: the commands the test ran with their
-output, and the assertion message. It never holds test source.
+The first line lists every collected check, then one line follows after each test, so a run
+that is cut off still shows what was reached. A record holds what an agent may see after a
+failure: the commands with their input and output, and the assertion message. It never holds
+test source.
 """
 import json
 import os
 import re
 import subprocess
 
+import pytest
+
 LIMIT = 1500
 RECORDS = {}
 CURRENT = []
+
+# Without this, assertions in the benchmark's helper modules fail without a message.
+pytest.register_assert_rewrite("_helpers", "helpers", "utils", "case_utils")
+
+# Only the programs under test get /work on their path, not pytest: a module of the agent
+# may have the name of a standard module. Some fixtures copy just the entry file elsewhere,
+# and this keeps the other modules of a program that is split into several files importable.
+os.environ["PYTHONPATH"] = "/work"
 
 
 def _tail(text):
@@ -19,9 +31,6 @@ def _tail(text):
     if isinstance(text, bytes):
         text = text.decode("utf-8", "replace")
     return text if len(text) <= LIMIT else text[:LIMIT] + f"... [{len(text) - LIMIT} more characters]"
-
-
-_init, _communicate = subprocess.Popen.__init__, subprocess.Popen.communicate
 
 
 def _inputs(argv, cwd):
@@ -39,6 +48,9 @@ def _inputs(argv, cwd):
     return out
 
 
+_init, _communicate = subprocess.Popen.__init__, subprocess.Popen.communicate
+
+
 def _patched_init(self, args, *a, **kw):
     argv = [str(x) for x in args] if isinstance(args, (list, tuple)) else [str(args)]
     self._grade_entry = {"argv": argv, "files": _inputs(argv, kw.get("cwd"))}
@@ -46,16 +58,22 @@ def _patched_init(self, args, *a, **kw):
     _init(self, args, *a, **kw)
 
 
-def _patched_communicate(self, *a, **kw):
-    out, err = _communicate(self, *a, **kw)
-    entry = getattr(self, "_grade_entry", None)
-    if entry is not None:
-        entry.update(stdout=_tail(out), stderr=_tail(err), returncode=self.returncode)
+def _patched_communicate(self, input=None, timeout=None):
+    entry = getattr(self, "_grade_entry", {})
+    if input:
+        entry["stdin"] = _tail(input)
+    out, err = _communicate(self, input, timeout)
+    entry.update(stdout=_tail(out), stderr=_tail(err), returncode=self.returncode)
     return out, err
 
 
 subprocess.Popen.__init__ = _patched_init
 subprocess.Popen.communicate = _patched_communicate
+
+
+def _write(value, mode="a"):
+    with open(os.environ["GRADE_OUT"], mode, encoding="utf-8") as f:
+        f.write(json.dumps(value) + "\n")
 
 
 def _step(path):
@@ -72,8 +90,13 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         marks = {m.name for m in item.iter_markers()}
         kind = next((k for k in ("error", "regression", "functionality") if k in marks), "core")
-        RECORDS[item.nodeid] = {"id": item.nodeid, "step": _step(item.fspath),
-                                "kind": kind, "outcome": "notrun", "message": "", "commands": []}
+        RECORDS[item.nodeid] = {"id": item.nodeid, "step": _step(item.fspath), "kind": kind,
+                                "outcome": "notrun", "message": "", "commands": []}
+
+
+def pytest_collection_finish(session):
+    if not session.testsfailed:
+        _write(list(RECORDS.values()), "w")
 
 
 def pytest_runtest_logstart(nodeid, location):
@@ -96,10 +119,7 @@ def pytest_runtest_logreport(report):
         rec["outcome"] = report.outcome
     elif report.skipped and rec["outcome"] == "notrun":
         rec["outcome"] = "skipped"
-    if report.when == "teardown" and rec["outcome"] == "failed":
-        rec["commands"] = [dict(c) for c in CURRENT[-3:]]
-
-
-def pytest_sessionfinish(session):
-    with open(os.environ["GRADE_OUT"], "w", encoding="utf-8") as f:
-        json.dump(list(RECORDS.values()), f)
+    if report.when == "teardown":
+        if rec["outcome"] == "failed":
+            rec["commands"] = [dict(c) for c in CURRENT[-3:]]
+        _write(rec)

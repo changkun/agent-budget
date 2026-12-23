@@ -2,7 +2,7 @@
 problems_repo = "https://github.com/gabeorlanski/scb-problems"
 problems_commit = "9cd9ca3a51c3d3e2a99d2488a25baf73a2204451"
 problems_dir = "/srv/slopcode/problems"      # outside every agent sandbox
-venv = "/opt/slopcode-venv"
+venv = "/opt/venv"
 grade_timeout_s = 900
 work_root = "/srv/slopcode/run"              # states, transcripts, ledger
 mirror_dir = ""                              # clone of the private data repository; required

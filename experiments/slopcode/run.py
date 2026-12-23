@@ -12,9 +12,13 @@ import csv
 import fcntl
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
+import threading
+import uuid
+from statistics import fmean
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -24,7 +28,7 @@ from agentbudget.gate import Gate  # noqa: E402
 from agentbudget.ledger import Ledger  # noqa: E402
 from agentbudget.mirror import Mirror  # noqa: E402
 from agentbudget.sandbox import Sandbox  # noqa: E402
-from agentbudget.scheduler import Job, Scheduler  # noqa: E402
+from agentbudget.scheduler import Job, Scheduler, Skip  # noqa: E402
 from agentbudget.store import Store  # noqa: E402
 from agentbudget.task import Check, Grade  # noqa: E402
 from design import Work, chain, step_equivalents  # noqa: E402
@@ -33,6 +37,9 @@ from task import FORBIDDEN, HERE, SlopTask, config  # noqa: E402
 GROUPS = ("core", "functionality", "regression", "error")
 OVERSHOOT = 1.25       # a session can pass its --max-budget-usd by its last request
 MAX_FAILURES, MAX_CHARS = 12, 14000
+GRADE_TRIES = 3
+# an agent that calls the API itself, or handles its key, is outside the accounting
+SELF_CALL = re.compile(r"api\.anthropic\.com|ANTHROPIC_|/v1/messages")
 DATA = HERE / "data"
 
 
@@ -80,7 +87,9 @@ def failure_text(checks: list[Check], before: set[str]) -> str:
         for cmd in c.commands:
             for name, content in cmd.get("files", {}).items():
                 lines += [f"file {name}:", content.rstrip()]
-            lines += ["$ " + " ".join(cmd["argv"]), f"exit status {cmd.get('returncode')}"]
+            lines += ["$ " + " ".join(cmd["argv"])]
+            lines += [f"stdin: {cmd['stdin'].rstrip()}"] if cmd.get("stdin") else []
+            lines += [f"exit status {cmd.get('returncode')}"]
             lines += [f"{k}: {cmd[k].rstrip()}" for k in ("stdout", "stderr") if cmd.get(k)]
         lines.append(c.message)
         parts.append("\n".join(lines))
@@ -99,6 +108,10 @@ class Run:
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.data = data
         self.ledger = Ledger(self.root / "ledger.jsonl", self.cfg["cap_usd"])
+        self.planned: list[Work] = []       # set by cmd_run; empty = no admission check
+        self.started: set[str] = set()
+        self.unsaved: set[str] = set()
+        self.lock = threading.Lock()
         self.prompts = {p.stem: p.read_text() for p in (HERE / "prompts").glob("*.txt")}
         self.packages = ", ".join(sorted(
             line.split("==")[0].strip() for line in (HERE / "requirements.txt").read_text().splitlines()
@@ -137,29 +150,92 @@ class Run:
     LOGS = ("ledger.jsonl", "jobs.jsonl")
 
     def save_to(self, mirror: Mirror, w: Work) -> None:
-        files = {f"states/{w.chain}.bundle": self.store(w).export(self.root / "bundles" / f"{w.chain}.bundle")}
-        files |= {f"grades/{w.chain}/{p.name}.xz": p for p in (self.root / "grades" / w.chain).glob("*.json")}
-        files |= {f"transcripts/{p.name}.xz": p
-                  for p in (self.root / "transcripts").glob(f"{w.chain}.{w.state}.*.jsonl")}
+        """Copy the chain of a finished job, and any chain whose last copy failed."""
+        with self.lock:
+            self.unsaved.add(w.chain)
+            chains = sorted(self.unsaved)
+        files = {}
+        for c in chains:
+            store = Store(self.root / "states" / f"{c}.git")
+            files[f"states/{c}.bundle"] = store.export(self.root / "bundles" / f"{c}.{uuid.uuid4().hex}.bundle")
+            files |= {f"grades/{c}/{p.name}.xz": p for p in (self.root / "grades" / c).glob("*.json")}
+            files |= {f"transcripts/{p.name}.xz": p
+                      for p in (self.root / "transcripts").glob(f"{c}.*.jsonl")
+                      if not (mirror.dir / f"transcripts/{p.name}.xz").exists()}
         files |= {f"logs/{n}": self.root / n for n in self.LOGS if (self.root / n).exists()}
         files |= {f"tables/{p.name}": p for p in self.data.glob("*.csv")}
-        mirror.put(files, w.id)
+        try:
+            mirror.put(files, w.id)
+        finally:
+            for name, path in files.items():
+                if name.startswith("states/"):
+                    path.unlink(missing_ok=True)
+        with self.lock:
+            self.unsaved -= set(chains)
 
     def restore_from(self, mirror: Mirror) -> list[str]:
         """Rebuild the work directory on a new machine; the run then resumes where it was."""
         if (self.root / "jobs.jsonl").exists():
             raise RuntimeError(f"{self.root} already holds a run")
+        shutil.rmtree(self.root / "states", ignore_errors=True)     # an interrupted restore
         for name in mirror.names():
             kind, _, rest = name.partition("/")
             if kind == "states":
                 Store.restore_from(mirror.dir / name, self.root / "states" / f"{Path(rest).stem}.git")
             elif kind in ("grades", "transcripts"):
                 mirror.get(name, self.root / kind / rest.removesuffix(".xz"))
-            elif kind == "logs":
-                mirror.get(name, self.root / rest)
             elif kind == "tables":
                 mirror.get(name, self.data / rest)
-        return sorted(done_ids(self))
+        mirror.get("logs/ledger.jsonl", self.root / "ledger.jsonl")
+        # The job log is shared by all chains, so it can name a job whose chain was not copied
+        # yet. Such a job runs again.
+        rows = {f"{x['chain']}:{x['state']}" for x in self.table("steps")}
+        kept, lost = [], []
+        for line in (mirror.dir / "logs" / "jobs.jsonl").read_text().splitlines():
+            e = json.loads(line)
+            chain_, state = e["id"].split(":")
+            whole = (e["id"] in rows and (self.root / "grades" / chain_ / f"{state}.json").exists()
+                     and state in Store(self.root / "states" / f"{chain_}.git").states())
+            if e["status"] != "done" or whole:
+                kept.append(line)
+            else:
+                lost.append(e["id"])
+        (self.root / "jobs.jsonl").write_text("".join(x + "\n" for x in kept))    # last: marks success
+        return lost
+
+    def table(self, name: str) -> list[dict]:
+        path = self.data / f"{name}.csv"
+        if not path.exists():
+            return []
+        with open(path, encoding="utf-8", newline="") as f:
+            return list(csv.DictReader(f))
+
+    # A chain is only worth its cost when complete, so none starts unless it can be finished.
+    def step_usd(self, model: str) -> float:
+        """Mean cost of an implementation session so far, or the first estimate."""
+        seen = [float(r["usd"]) for r in self.table("sessions")
+                if r["model"] == model and r["role"] == "implement"]
+        return fmean(seen) if len(seen) >= 5 else self.cfg["models"][model]["step_usd"]
+
+    def need(self, items: list[Work]) -> float:
+        e = self.cfg["estimate"]
+        return sum(self.step_usd(w.model) * step_equivalents([w], e["repair"], e["refactor"]) for w in items)
+
+    def headroom(self, model: str) -> float:
+        return OVERSHOOT * self.cfg["models"][model]["guard_usd"]
+
+    def admit(self, w: Work) -> None:
+        if not self.planned:
+            return
+        with self.lock:
+            done = done_ids(self)
+            open_ = {x.chain for x in self.planned if x.id in done} | self.started
+            rest = [x for x in self.planned if x.id not in done and (x.chain in open_ or x.chain == w.chain)]
+            total = self.ledger.spent() + self.need(rest) + self.headroom(w.model)
+            if total > self.cfg["cap_usd"]:
+                raise Skip(f"{w.chain}: finishing the open chains and this one needs about "
+                           f"{total:.2f} USD, cap {self.cfg['cap_usd']:.2f}")
+            self.started.add(w.chain)
 
     def gate(self, path: Path) -> Gate:
         """The model API, reached through the session's proxy when that proxy adds the key."""
@@ -184,10 +260,13 @@ class Run:
         """One priced session in the sandbox; its row is kept even if the job later fails."""
         m = self.cfg["models"][w.model]
         meta = {"chain": w.chain, "state": w.state, "role": role}
-        rid = self.ledger.reserve(OVERSHOOT * m["guard_usd"], **meta)
-        n = len(list((self.root / "transcripts").glob(f"{w.chain}.{w.state}.{role}.*")))
-        transcript = self.root / "transcripts" / f"{w.chain}.{w.state}.{role}.{n}.jsonl"
-        usd = OVERSHOOT * m["guard_usd"]       # charged in full if the session cannot be priced
+        limit = self.headroom(w.model)
+        rid = self.ledger.reserve(limit, **meta)
+        # The two arms send the same prompt for a step. Without a unique start, the arm that
+        # runs second would read the first one's prompt from the provider's cache and look cheaper.
+        prompt = f"[{rid}]\n\n{prompt}"
+        transcript = self.root / "transcripts" / f"{w.chain}.{w.state}.{role}.{rid}.jsonl"
+        usd = limit                       # charged in full unless the real cost is known
         try:
             with tempfile.TemporaryDirectory(prefix="gate-") as d, \
                     self.gate(Path(d) / "gate.sock") as gate:
@@ -197,28 +276,37 @@ class Run:
                                 transcript=transcript)
                 refused = sorted(set(gate.refused))
             usd = s.usd
-        except session.Unavailable as e:
-            usd = e.usd
+        except session.SessionError as e:
+            usd = limit if e.usd is None else e.usd
             raise
         finally:
             self.ledger.settle(rid, usd, **meta)
+        first = next((e["message"]["usage"] for e in s.events if e.get("type") == "assistant"
+                      and (e.get("message") or {}).get("usage")), {})
         u = [sum(getattr(x, k) for x in s.usage.values())
              for k in ("input", "cache_write_5m", "cache_write_1h", "cache_read", "output")]
         rows.append({"chain": w.chain, "model": w.model, "problem": w.problem, "set": w.rep,
                      "arm": w.arm, "state": w.state, "step": w.step, "role": role,
-                     "usd": round(s.usd, 6), "input": u[0], "cache_write": u[1] + u[2],
-                     "cache_read": u[3], "output": u[4], "turns": s.turns, "seconds": s.seconds,
-                     "stopped": s.stopped, "session_id": s.session_id, "cli_version": s.cli_version,
-                     "refused_hosts": ";".join(refused), "leak_hits": len(leaks(s.events))})
+                     "usd": round(s.usd, 6), "exact": int(s.exact), "input": u[0],
+                     "cache_write": u[1] + u[2], "cache_read": u[3], "output": u[4],
+                     "first_cache_read": first.get("cache_read_input_tokens", ""),
+                     "turns": s.turns, "seconds": s.seconds, "stopped": s.stopped,
+                     "session_id": s.session_id, "cli_version": s.cli_version,
+                     "refused_hosts": ";".join(refused), "leak_hits": len(hits(s.events, FORBIDDEN)),
+                     "self_calls": len(hits(s.events, SELF_CALL))})
         return s
 
     def grade(self, task: SlopTask, workdir: Path, step: int) -> Grade:
-        g = task.grade(workdir, step)
-        if g.error:
-            raise RuntimeError(f"grading failed: {g.error}")
-        return g
+        """Grading costs nothing, so it is repeated here rather than with the paid session."""
+        for _ in range(GRADE_TRIES):
+            g = task.grade(workdir, step)
+            if not g.error:
+                return g
+        raise RuntimeError(f"grading failed: {g.error}")
 
     def execute(self, w: Work) -> None:
+        if not w.parent:
+            self.admit(w)
         task, store = SlopTask(w.problem, self.cfg), self.store(w)
         tmp = Path(tempfile.mkdtemp(prefix="work-"))
         work, rows = tmp / "work", []
@@ -229,7 +317,7 @@ class Run:
             work.mkdir()
             before = set()
         row = {"chain": w.chain, "model": w.model, "problem": w.problem, "set": w.rep,
-               "arm": w.arm, "state": w.state, "step": w.step, "kind": w.kind}
+               "arm": w.arm, "state": w.state, "step": w.step, "kind": w.kind, "steps_total": task.steps}
         try:
             step = self._refactor if w.kind == "refactor" else self._step
             checks, extra = step(w, task, work, before, rows)
@@ -274,36 +362,29 @@ class Run:
                        "repaired": 0, "reverted": int(bool(lost))}
 
 
-def leaks(events: list[dict]) -> list[str]:
-    """Places where an agent's commands or their output name the benchmark."""
-    hits = []
+def hits(events: list[dict], pattern: re.Pattern) -> list[str]:
+    """Places where an agent's commands or their output match a pattern, for a manual look."""
+    out = []
     for e in events:
         content = (e.get("message") or {}).get("content")
         for part in content if isinstance(content, list) else []:
             if part.get("type") in ("tool_use", "tool_result"):
                 text = json.dumps(part.get("input") or part.get("content") or "")
-                if m := FORBIDDEN.search(text):
-                    hits.append(text[max(0, m.start() - 80):m.end() + 80])
-    return hits
+                if m := pattern.search(text):
+                    out.append(text[max(0, m.start() - 80):m.end() + 80])
+    return out
 
 
 # ------------------------------------------------------------------ commands
 
-def estimate(cfg: dict, items: list[Work]) -> dict[str, float]:
-    e, out = cfg["estimate"], {}
-    for w in items:
-        out[w.chain] = out.get(w.chain, 0) + cfg["models"][w.model]["step_usd"] * step_equivalents(
-            [w], e["repair"], e["refactor"])
-    return out
-
-
-def affordable(cfg: dict, stage: int, spent: float, done: set[str]) -> tuple[list[Work], list[str]]:
+def affordable(run: Run, stage: int) -> tuple[list[Work], list[str]]:
     """Whole chains, in fixed order, as long as their estimated cost fits under the cap."""
-    keep, dropped, total = [], [], spent
-    for c in stage_chains(cfg, stage):
-        items = works(cfg, [c])
-        need = sum(estimate(cfg, [w for w in items if w.id not in done]).values())
-        if total + need <= cfg["cap_usd"]:
+    keep, dropped, done = [], [], done_ids(run)
+    total = run.ledger.spent() + sum(run.ledger.reserved().values())
+    for c in stage_chains(run.cfg, stage):
+        items = works(run.cfg, [c])
+        need = run.need([w for w in items if w.id not in done])
+        if total + need + (run.headroom(c[0]) if need else 0) <= run.cfg["cap_usd"]:
             total += need
             keep += items
         else:
@@ -318,11 +399,13 @@ def done_ids(run: Run) -> set[str]:
 
 
 def cmd_plan(run: Run, stage: int) -> int:
-    items, dropped = affordable(run.cfg, stage, run.ledger.spent(), done_ids(run))
-    for name, usd in estimate(run.cfg, items).items():
-        print(f"{name:28s} {sum(w.chain == name for w in items):3d} jobs  {usd:7.2f} USD")
-    print(f"total {len(items)} jobs, {sum(estimate(run.cfg, items).values()):.2f} USD; "
-          f"does not fit: {dropped or 'none'}")
+    items, dropped = affordable(run, stage)
+    done = done_ids(run)
+    for name in dict.fromkeys(w.chain for w in items):
+        mine = [w for w in items if w.chain == name]
+        left = [w for w in mine if w.id not in done]
+        print(f"{name:28s} {len(left):3d} of {len(mine):3d} jobs left  {run.need(left):7.2f} USD")
+    print(f"total {run.need([w for w in items if w.id not in done]):.2f} USD; does not fit: {dropped or 'none'}")
     return 0
 
 
@@ -342,6 +425,8 @@ def cmd_check(run: Run) -> int:
                  "    except Exception as e: r=type(e).__name__\n"
                  "    print('host', h, r)\n")
         out = box.run(["python", "-c", probe], 90).stdout
+        seen = box.run(["bash", "-c", "env; which python; mount; ls -R /home /work /run 2>/dev/null; "
+                        "python -c 'import openpyxl, flask; print(openpyxl.__file__, flask.__file__)'"], 30).stdout
         # listing the models needs a valid key and costs nothing
         models = ("import os,urllib.request as u\n"
                   "q=u.Request('https://api.anthropic.com/v1/models?limit=1000', headers={'anthropic-version':"
@@ -349,6 +434,7 @@ def cmd_check(run: Run) -> int:
                   "print(u.urlopen(q, timeout=15).read().decode())\n")
         listed = box.run(["python", "-c", models], 30).stdout
         tests = {"no hidden path visible": "visible []" in out,
+                 "benchmark name not visible": bool(seen) and not FORBIDDEN.search(seen),
                  "model API reachable": "host api.anthropic.com 4" in out,
                  "nothing else reachable": len(gate.refused) == 3 and out.count("URLError") + out.count("OSError") == 3,
                  "API key works and lists the models": all(
@@ -356,28 +442,59 @@ def cmd_check(run: Run) -> int:
         for name, good in tests.items():
             print("ok  " if good else "FAIL", name)
             ok &= good
-        if not all(list(tests.values())[:3]):
-            print(out)
+        if not all(list(tests.values())[:4]):
+            print(out, seen)
     return 0 if ok else 1
 
 
+def exclusive(run: Run):
+    """Two runs on one work directory would pay for the same jobs twice."""
+    f = open(run.root / "lock", "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise SystemExit(f"another run is using {run.root}") from None
+    return f
+
+
+def unknown_history(run: Run, mirror: Mirror) -> bool:
+    """Does the mirror hold work that this machine does not know about?"""
+    logs = mirror.dir / "logs"
+    if not (logs / "ledger.jsonl").exists():
+        return False
+    return not Ledger(logs / "ledger.jsonl", 0).ids() <= run.ledger.ids()
+
+
 def cmd_run(run: Run, stage: int) -> int:
-    if cmd_check(run) or not run.cfg["mirror_dir"]:
-        print("refusing to start: a check failed or no mirror repository is set")
+    if not run.cfg["mirror_dir"]:
+        print("refusing to start: no mirror repository is set")
         return 1
     mirror = Mirror(Path(run.cfg["mirror_dir"]))
-    items, dropped = affordable(run.cfg, stage, run.ledger.spent(), done_ids(run))
-    if dropped:
-        print("left out, does not fit under the cap:", dropped)
-    rank = {p: i for i, p in enumerate(run.cfg["forks"])}
-    jobs = [Job(w.id, lambda w=w: run.execute(w),
-                (f"{w.chain}:{w.parent}",) if w.parent else (), (w.rep, rank[w.problem], w.step))
-            for w in items]
-    by_id = {w.id: w for w in items}
-    result = Scheduler(jobs, run.root / "jobs.jsonl", workers=run.cfg["workers"],
-                       after=lambda job: run.save_to(mirror, by_id[job.id])).run()
+    if unknown_history(run, mirror):
+        print("refusing to start: the mirror holds earlier work; use `restore` first")
+        return 1
+    if cmd_check(run):
+        print("refusing to start: a check failed")
+        return 1
+    with exclusive(run):
+        for rid, usd in run.ledger.settle_all_open("left open by a crash").items():
+            print(f"charged {usd:.2f} USD in full for session {rid}, whose cost was lost in a crash")
+        items, dropped = affordable(run, stage)
+        if dropped:
+            print("left out, does not fit under the cap:", dropped)
+        result = schedule(run, items, mirror)
     print(json.dumps(result), f"spent {run.ledger.spent():.2f} USD")
     return 0 if result["done"] == result["jobs"] else 2
+
+
+def schedule(run: Run, items: list[Work], mirror: Mirror | None, **kw) -> dict:
+    run.planned = items
+    rank = {p: i for i, p in enumerate(run.cfg["forks"])}
+    by_id = {w.id: w for w in items}
+    jobs = [Job(w.id, lambda w=w: run.execute(w), (f"{w.chain}:{w.parent}",) if w.parent else (),
+                (w.rep, rank[w.problem], w.step)) for w in items]
+    after = (lambda job: run.save_to(mirror, by_id[job.id])) if mirror else (lambda job: None)
+    return Scheduler(jobs, run.root / "jobs.jsonl", workers=run.cfg["workers"], after=after, **kw).run()
 
 
 def main(argv: list[str]) -> int:
@@ -385,7 +502,9 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["check"]:
         return cmd_check(run)
     if argv[:1] == ["restore"]:
-        print(f"{len(run.restore_from(Mirror(Path(run.cfg['mirror_dir']))))} finished jobs restored")
+        with exclusive(run):
+            lost = run.restore_from(Mirror(Path(run.cfg["mirror_dir"])))
+        print(f"{len(done_ids(run))} finished jobs restored; to be repeated: {lost or 'none'}")
         return 0
     if argv[:1] == ["status"]:
         print(f"spent {run.ledger.spent():.2f} of {run.cfg['cap_usd']:.0f} USD, "

@@ -17,6 +17,10 @@ from .ledger import CapReached
 from .session import Unavailable
 
 
+class Skip(RuntimeError):
+    """Raised by a job that must not start now; it and the jobs that need it are left out."""
+
+
 @dataclass
 class Job:
     id: str
@@ -40,7 +44,8 @@ class Scheduler:
         self.lock = threading.Condition()
         self.done = {e["id"] for e in self._entries() if e["status"] == "done"} & set(self.jobs)
         self.running: set[str] = set()
-        self.failed: dict[str, int] = {}
+        self.failed: dict[str, int] = {}       # attempts that count towards `tries`
+        self.skipped: set[str] = set()
         self.pause, self.resume_at, self.waited = first_pause_s, 0.0, 0.0
         self.stopped = ""
 
@@ -63,7 +68,7 @@ class Scheduler:
                 if wait > 0:
                     self.lock.wait(min(wait, 30))
                     continue
-                ready = [j for j in self.jobs.values() if j.id not in self.done | self.running
+                ready = [j for j in self.jobs.values() if j.id not in self.done | self.running | self.skipped
                          and self.failed.get(j.id, 0) < self.tries
                          and self.done.issuperset(j.deps)]
                 if ready:
@@ -77,13 +82,15 @@ class Scheduler:
 
     def _work(self) -> None:
         while job := self._take():
-            status, note = "done", ""
+            status, note, paid = "done", "", False
             try:
                 job.run()
             except CapReached as e:
                 status, note = "cap", str(e)
+            except Skip as e:
+                status, note = "skipped", str(e)
             except Unavailable as e:
-                status, note = "unavailable", str(e)
+                status, note, paid = "unavailable", str(e), e.usd != 0
             except Exception:  # noqa: BLE001 - one broken job must not stop the others
                 status, note = "error", traceback.format_exc()
             with self.lock:
@@ -94,7 +101,11 @@ class Scheduler:
                     self.pause, self.waited = self.first_pause, 0.0
                 elif status == "cap":
                     self.stopped = f"cap: {note}"
+                elif status == "skipped":
+                    self.skipped.add(job.id)
                 elif status == "unavailable":
+                    if paid:           # waiting is free, repeating half a session is not
+                        self.failed[job.id] = self.failed.get(job.id, 0) + 1
                     if time.time() >= self.resume_at:      # one pause per wave of failures
                         self.resume_at = time.time() + self.pause
                         self.waited += self.pause
@@ -119,4 +130,5 @@ class Scheduler:
         for t in threads:
             t.join()
         return {"done": len(self.done), "jobs": len(self.jobs), "stopped": self.stopped,
-                "failed": sorted(self.failed)}
+                "failed": sorted(i for i, n in self.failed.items() if n >= self.tries),
+                "skipped": sorted(self.skipped)}

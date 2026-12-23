@@ -23,6 +23,10 @@ python3 experiments/slopcode/run.py run 1     # paid
 python3 -m unittest tests.test_agentbudget tests.test_slopcode
 ```
 
-`run` refuses to start until `check` passes and `mirror_dir` names a clone of a private data
+On a new machine: `setup.sh`, clone the data repository, set `mirror_dir`, then
+`run.py restore` before the next `run`. `run` refuses to start if the mirror knows more than the
+local work directory, or if another run is active.
+
+`run` also refuses to start until `check` passes and `mirror_dir` names a clone of a private data
 repository. Transcripts and code states go there, not into this public repository, because they
 contain benchmark text that must stay out of training data.

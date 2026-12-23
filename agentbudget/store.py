@@ -92,7 +92,7 @@ class Store:
     def export(self, bundle: Path) -> Path:
         bundle = Path(bundle)
         bundle.parent.mkdir(parents=True, exist_ok=True)
-        tmp = bundle.with_suffix(".tmp")
+        tmp = bundle.with_name(f"{uuid.uuid4().hex}.tmp")
         self._git("bundle", "create", "-q", str(tmp), "--all")
         tmp.replace(bundle)
         return bundle

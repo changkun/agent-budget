@@ -5,8 +5,10 @@
 The unit of analysis is the problem. Within a chain, only steps after the fork count.
 
     pi          mean cost per step without refactoring / with refactoring - 1
-    delta       share of checks passed at the first attempt, refactored minus not refactored
-                (core, functionality and regression checks; error-handling checks excluded)
+    delta       checks passed at the first attempt, refactored minus not refactored. The share
+                is taken for core, functionality and regression checks separately and then
+                averaged, otherwise the many regression checks would decide alone; groups
+                without checks at a step are left out, error-handling checks are not counted
     m_over_c0   cost of the refactoring session / mean cost per step after it
     payback     m_over_c0 / pi, in steps; assumes that pi stays constant
 """
@@ -33,9 +35,17 @@ def interval(values: list[float]) -> dict:
     return {"mean": mean, "lo": mean - half, "hi": mean + half, "n": n}
 
 
+def group_share(step: dict, group: str) -> float | None:
+    n = int(step[f"first_{group}_n"])
+    return int(step[f"first_{group}_pass"]) / n if n else None
+
+
 def pass_share(step: dict) -> float:
-    return (sum(int(step[f"first_{g}_pass"]) for g in COUNTED)
-            / sum(int(step[f"first_{g}_n"]) for g in COUNTED))
+    return fmean(x for g in COUNTED if (x := group_share(step, g)) is not None)
+
+
+def core_solved(step: dict) -> float:
+    return float(step["first_core_pass"] == step["first_core_n"])
 
 
 def chains(steps: list[dict], sessions: list[dict]) -> list[dict]:
@@ -50,7 +60,10 @@ def chains(steps: list[dict], sessions: list[dict]) -> list[dict]:
     for name, rows in sorted(by_chain.items()):
         arms = {a: [r for r in rows if r["arm"] == a and r["kind"] == "step"] for a in ("keep", "refactor")}
         fix = [r for r in rows if r["kind"] == "refactor"]
-        if not fix or not arms["keep"] or {r["step"] for r in arms["keep"]} != {r["step"] for r in arms["refactor"]}:
+        if not fix:
+            continue
+        expected = [str(k) for k in range(int(fix[0]["step"]) + 1, int(fix[0]["steps_total"]) + 1)]
+        if any(sorted((str(r["step"]) for r in v), key=int) != expected for v in arms.values()):
             continue
         cost = {a: fmean(usd[name, r["state"]] for r in v) for a, v in arms.items()}
         changed = [int(r["diff_removed"]) / int(r["diff_before"]) for r in arms["keep"] if int(r["diff_before"])]
@@ -58,6 +71,8 @@ def chains(steps: list[dict], sessions: list[dict]) -> list[dict]:
                     "pi": cost["keep"] / cost["refactor"] - 1,
                     "m_over_c0": usd[name, "r"] / cost["refactor"],
                     "delta": fmean(map(pass_share, arms["refactor"])) - fmean(map(pass_share, arms["keep"])),
+                    "core_solved": fmean(map(core_solved, arms["refactor"])) - fmean(map(core_solved, arms["keep"])),
+                    "inexact_costs": sum(s["chain"] == name and s["exact"] == "0" for s in sessions),
                     "reverted": int(fix[0]["reverted"]), "max_rework": max(changed, default=0.0)})
     return out
 
@@ -81,7 +96,7 @@ def estimate(rows: list[dict]) -> dict:
     for r in rows:
         per_problem[r["problem"]].append(r)
     est = {k: interval([fmean(r[k] for r in v) for v in per_problem.values()])
-           for k in ("pi", "delta", "m_over_c0")}
+           for k in ("pi", "delta", "m_over_c0", "core_solved")}
     pi, m = est["pi"], est["m_over_c0"]["mean"]
     est["payback"] = {"mean": m / pi["mean"] if pi["mean"] > 0 else math.inf,
                       "lo": m / pi["hi"] if pi["hi"] > 0 else math.inf,
@@ -96,7 +111,9 @@ def main(model: str) -> int:
     data = Path(__file__).resolve().parent / "data"
     tables = [list(csv.DictReader(open(data / f"{n}.csv", encoding="utf-8"))) for n in ("steps", "sessions")]
     rows = [r for r in chains(*tables) if r["model"] == model]
-    print(json.dumps({"chains": rows, "estimate": estimate(rows)}, indent=1))
+    left_out = sorted({s["chain"] for s in tables[0] if s["model"] == model} - {r["chain"] for r in rows})
+    print(json.dumps({"chains": rows, "incomplete_chains": left_out,
+                      "estimate": estimate(rows) if rows else None}, indent=1))
     return 0
 
 

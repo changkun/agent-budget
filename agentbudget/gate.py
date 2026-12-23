@@ -45,6 +45,7 @@ class Gate:
         server.close()
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        up_writer = None
         try:
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 30)
             method, target, _ = head.split(b"\r\n", 1)[0].decode("latin-1").split(" ", 2)
@@ -62,7 +63,6 @@ class Gate:
                 if b" 200" not in answer.split(b"\r\n", 1)[0]:
                     writer.write(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
                     await writer.drain()
-                    up_writer.close()
                     return
             self.opened += 1
             writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
@@ -73,6 +73,8 @@ class Gate:
             pass
         finally:
             writer.close()
+            if up_writer:
+                up_writer.close()
 
     @staticmethod
     async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:

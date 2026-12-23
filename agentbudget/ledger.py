@@ -1,8 +1,8 @@
 """Spend ledger with a hard cap, shared by parallel workers and processes.
 
 A session reserves its maximum cost before it starts and settles the real cost afterwards.
-Reservations count as spent, so parallel sessions cannot pass the cap together. A reservation
-left behind by a crash stays until `release_stale` is called after checking what it cost.
+Reservations count as spent, so parallel sessions cannot pass the cap together. If a session
+fits under the cap only after open reservations are settled, `reserve` waits for that.
 """
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ class CapReached(RuntimeError):
 
 
 class Ledger:
-    def __init__(self, path: Path, cap_usd: float):
-        self.path, self.cap = Path(path), cap_usd
+    def __init__(self, path: Path, cap_usd: float, poll_s: float = 5):
+        self.path, self.cap, self.poll_s = Path(path), cap_usd, poll_s
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.touch()
 
@@ -52,14 +52,16 @@ class Ledger:
         f.flush()
 
     def reserve(self, usd: float, **meta) -> str:
-        with self._locked() as f:
-            spent, open_ = self._state(f)
-            if spent + sum(open_.values()) + usd > self.cap:
-                raise CapReached(f"spent {spent:.2f}, reserved {sum(open_.values()):.2f}, "
-                                 f"next up to {usd:.2f}, cap {self.cap:.2f}")
-            rid = uuid.uuid4().hex[:12]
-            self._write(f, kind="reserve", id=rid, usd=usd, **meta)
-            return rid
+        while True:
+            with self._locked() as f:
+                spent, open_ = self._state(f)
+                if spent + sum(open_.values()) + usd <= self.cap:
+                    rid = uuid.uuid4().hex[:12]
+                    self._write(f, kind="reserve", id=rid, usd=usd, **meta)
+                    return rid
+                if spent + usd > self.cap or not open_:
+                    raise CapReached(f"spent {spent:.2f}, next up to {usd:.2f}, cap {self.cap:.2f}")
+            time.sleep(self.poll_s)
 
     def settle(self, rid: str, usd: float, **meta) -> None:
         with self._locked() as f:
@@ -73,5 +75,13 @@ class Ledger:
         with self._locked() as f:
             return self._state(f)[1]
 
-    def release_stale(self, rid: str, usd: float, why: str) -> None:
-        self.settle(rid, usd, stale=why)
+    def settle_all_open(self, why: str) -> dict[str, float]:
+        """Charge every open reservation in full. Only for the start of a run, when no session
+        can be running: a crash lost the real cost, and the full amount is the safe figure."""
+        open_ = self.reserved()
+        for rid, usd in open_.items():
+            self.settle(rid, usd, why=why)
+        return open_
+
+    def ids(self) -> set[str]:
+        return {json.loads(x)["id"] for x in self.path.read_text().splitlines() if x.strip()}

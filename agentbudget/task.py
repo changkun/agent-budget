@@ -22,6 +22,7 @@ class Grade:
     checks: list[Check]
     seconds: float
     error: str = ""      # set when the checks could not run; then `checks` is not usable
+    cut_off: bool = False  # stopped at the time limit; checks that were not reached count as failed
 
 
 class Task(Protocol):
