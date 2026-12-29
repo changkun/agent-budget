@@ -302,7 +302,7 @@ P(实现通过) = p0 · q；P(调试通过) = p0_dbg · q
 
 ## 8. 实施中的补充决定（运行前确定，运行中不改）
 
-1. 工作副本放在仓库之外（`/home/user/agent-work/<组别>-r<重复>`），每个是独立的 git 仓库，从标签 `site-v0`（提交 4a0ea0c）导出。云端环境的 git 代理只允许推送指定分支，标签无法推送到远端；起点提交号记录在 `docs/data/real/real/run.json`。
+1. 工作副本放在仓库之外（`/home/user/agent-work/<组别>-r<重复>`），每个是独立的 git 仓库，从标签 `site-v0`（提交 ebb2d9b）导出。云端环境的 git 代理只允许推送指定分支，标签无法推送到远端；起点提交号记录在 `docs/data/real/real/run.json`。
 2. 真实网站初始重复代码比例为 0，相对阈值没有意义。为此在 `config/thresholds.toml` 加了 `dup_baseline_floor = 0.02`：计算相对变化时基线取 max(D0, 0.02)，即重复比例超过 2.6% 时触发代码整理。模拟中 D0 = 0.03，不受影响。
 3. 验收 = 本项验收测试通过 + 之前已通过各项的验收测试仍通过 + `npm run build` 通过 + `npm test` 通过。维护任务的检查 = 构建 + `npm test` + 已通过各项的验收测试。
 4. 每个会话：全新的空 HOME（无记忆、无用户设置）、`--no-session-persistence`、`--strict-mcp-config`、禁用子 agent 和联网工具、`--permission-mode bypassPermissions`、单会话 30 分钟超时、`--max-budget-usd = 3 × 单项上限`（防失控）。知识提炼的产出是工作副本根目录的 `CLAUDE.md`，Claude Code 每次会话自动读取。

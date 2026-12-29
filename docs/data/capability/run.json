@@ -3,7 +3,7 @@
   "experiment_rules": {
     "max_debug": 2
   },
-  "git_commit": "1a8ed2db5330a8b5a659eda0d1e67bd991f5548a",
+  "git_commit": "70d855e62b8920be6fc578a116d4313dcfc489d7",
   "prices": {
     "claude-fable-5-1": {
       "cache_read": 0.25,

@@ -34,7 +34,7 @@
     "weeks": 8
   },
   "generated_at": "2026-10-07T22:41:25+00:00",
-  "git_commit": "6e8aa2ac68b105f5b72d412e43157ae352ed4edf",
+  "git_commit": "9e89c4212dc18dc2c18257425392ecd9aa1d7bb0",
   "hypothesis": "strong",
   "model": "claude-sonnet-5-5",
   "phase": "sim",

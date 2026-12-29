@@ -52,7 +52,7 @@
     "weeks": 8
   },
   "generated_at": "2026-10-07T22:49:47+00:00",
-  "git_commit": "24ddef050555159a6b182d4f99b6a542ed378f4c",
+  "git_commit": "1986cb61a5f7e44f0f04cc5d228c4fba4b4c0892",
   "hypothesis": "real",
   "model": "claude-sonnet-5-5",
   "phase": "real",
@@ -97,7 +97,7 @@
     "total_cap_usd": 600.0,
     "work_root": "/home/user/agent-work"
   },
-  "start_commit": "4a0ea0c359192db5813027f84145f5310057d34c",
+  "start_commit": "ebb2d9b3fc290144f6602c5766895983e13aa5d4",
   "start_ref": "site-v0",
   "thresholds": {
     "knowledge": {
