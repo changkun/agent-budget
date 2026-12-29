@@ -36,6 +36,11 @@ def beta_never(n: float, mu: float) -> float:
     return 4 * mu / (n * n)
 
 
+def beta_never_slowed(n: float, mu: float, debt: float = 0.0) -> float:
+    """The same when maintenance may also slow the debt that builds up after it."""
+    return 2 * mu / (n * (n - 1) + 2 * debt * n)
+
+
 def items_plain(budget: float, beta: float) -> float:
     """Items delivered for a total budget (in items) without maintenance."""
     if beta == 0:

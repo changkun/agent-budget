@@ -19,10 +19,11 @@ elab "#audit " names:ident* : command => do
 
 open AgentBudget in
 #audit delivers_ge delivers_le delivers_more
-  one_task_iff extra_repair saving_le_sum some_schedule_pays_iff
+  one_task_iff one_task_iff_from extra_repair saving_le_sum some_schedule_pays_iff
   noSynergy_full noSynergy_lasting noSynergy_prod noSynergy_kinds synergy_example
+  synergy_example_partial
   saving_split useless_kind
-  never_pays_of_rate_le never_pays_partial never_pays_adaptive pays_of_rate_ge
+  never_pays_of_rate_le never_pays_of_rate_le_inherited never_pays_of_total_le never_pays_partial never_pays_adaptive pays_of_rate_ge
   half_test some_schedule_pays_iff_half
   fires_iff lasting_saving lasting_saving_ge rule_saving rule_pays_iff
   stays_ahead behind_before NB_loose NB_bounds always_fires false_trigger

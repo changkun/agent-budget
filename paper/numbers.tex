@@ -70,6 +70,7 @@
 \newcommand{\nPairLow}{$-5$}
 \newcommand{\nPairHigh}{$+1$}
 \newcommand{\nPairsNeeded}{12}
+\newcommand{\nPairsIndependent}{24}
 \newcommand{\nMaxSe}{0.38}
 \newcommand{\nWithoutMaxError}{5}
 \newcommand{\nScatterAll}{120}
@@ -78,6 +79,10 @@
 \newcommand{\nScatterWrongMax}{2.5}
 \newcommand{\nScatterWrongSimPositive}{4}
 \newcommand{\nScatterWrong}{4}
+\newcommand{\nScatterFixed}{40}
+\newcommand{\nScatterFree}{75}
+\newcommand{\nScatterFreeSame}{71}
+\newcommand{\nScatterFreeSimple}{68}
 \newcommand{\nScatterMae}{0.7}
 \newcommand{\nScatterMaxGap}{6.6}
 \newcommand{\nIdealCells}{63}
@@ -101,6 +106,45 @@
 \newcommand{\nEvenAloneFull}{24.5}
 \newcommand{\nGapAloneFull}{11}
 \newcommand{\nGapSureFull}{36}
+\newcommand{\nSensSettings}{13}
+\newcommand{\nSensMeasuredAhead}{2}
+\newcommand{\nSensReps}{200}
+\newcommand{\nLong}{120}
+\newcommand{\nSensMaxSe}{0.9}
+\newcommand{\nSensPriceHighMid}{$-0.8$}
+\newcommand{\nSensPriceHighFull}{$+13.5$}
+\newcommand{\nSensPriceDoubleMid}{$-9.9$}
+\newcommand{\nSensPriceDoubleFull}{$+5.5$}
+\newcommand{\nSensPriceTripleMid}{$-25.5$}
+\newcommand{\nSensPriceTripleFull}{$-7.7$}
+\newcommand{\nSensGrowthMid}{$-15.3$}
+\newcommand{\nSensGrowthFull}{$+2.6$}
+\newcommand{\nSensCeilingMid}{$-6.6$}
+\newcommand{\nSensCeilingFull}{$-4.1$}
+\newcommand{\nPriceTripleMidEight}{$-8.7$}
+\newcommand{\nPriceTripleMidSixty}{$-26.5$}
+\newcommand{\nCarryLowFiftyTwo}{$+12.0$}
+\newcommand{\nCarryFullEight}{$+0.8$}
+\newcommand{\nLongMeasured}{120}
+\newcommand{\nLongLow}{73}
+\newcommand{\nLongLowCarry}{34}
+\newcommand{\nMixedPlain}{100.5}
+\newcommand{\nMixedWeeksPlain}{43}
+\newcommand{\nMixedMaint}{80.2}
+\newcommand{\nMixedWeeksMaint}{31}
+\newcommand{\nPremiumMeasured}{13}
+\newcommand{\nPremiumLow}{27}
+\newcommand{\nPremiumMid}{62}
+\newcommand{\nPremiumFull}{165}
+\newcommand{\nRoundPriceMeasured}{3.4}
+\newcommand{\nRoundPriceMid}{2.7}
+\newcommand{\nCatchUpFullEight}{5.0}
+\newcommand{\nBoundRunsThirty}{11}
+\newcommand{\nBoundRunsQuietThirty}{1}
+\newcommand{\nBoundRunsHundred}{36}
+\newcommand{\nBoundRunsQuietHundred}{2}
+\newcommand{\nSplitPairs}{114}
+\newcommand{\nSplitPairsQuiet}{7}
 \newcommand{\nKnowledgeTasksFixable}{11}
 \newcommand{\nRefactorLowTwentySix}{$-4.3$}
 \newcommand{\nClosedLow}{22}
@@ -121,8 +165,10 @@
 \newcommand{\nRefactorIntervalMid}{16}
 \newcommand{\nRefactorRateFull}{3.1}
 \newcommand{\nRefactorIntervalFull}{11}
+\newcommand{\nBetaSlowThirty}{0.46}
 \newcommand{\nBetaNeverThirty}{0.89}
 \newcommand{\nExtraShareThirty}{13}
+\newcommand{\nBetaSlowHundred}{0.04}
 \newcommand{\nBetaNeverHundred}{0.08}
 \newcommand{\nExtraShareHundred}{4}
 \newcommand{\nKnowledgeDrop}{17}
@@ -133,11 +179,31 @@
 \newcommand{\nLostMaintFull}{26}
 \newcommand{\nHalfLow}{1.8}
 \newcommand{\nHalfHigh}{2.5}
+\newcommand{\nTableSens}{%
+\sens{base} & $-64.7$ & $-26.8$ & $-7.5$ & $+11.1$ & $+23.8$ \\
+\sens{carry} & $-90.1$ & $-14.6$ & $+12.0$ & $+32.7$ & $+42.3$ \\
+\sens{budget3} & $-38.4$ & $-27.6$ & $-20.6$ & $-10.8$ & $-0.4$ \\
+\sens{budget9} & $-138.4$ & $+18.8$ & $+60.2$ & $+84.9$ & $+87.9$ \\
+\sens{thr0.5} & $-94.7$ & $-54.5$ & $-32.8$ & $-10.8$ & $+7.3$ \\
+\sens{thr2} & $-42.6$ & $-7.6$ & $+9.2$ & $+22.5$ & $+29.0$ \\
+\sens{carry+thr3} & $-41.8$ & $+20.8$ & $+39.5$ & $+47.1$ & $+40.6$ \\
+\sens{price0.5} & $-41.9$ & $-5.4$ & $+13.3$ & $+29.9$ & $+39.8$ \\
+\sens{price1.5} & $-78.7$ & $-40.5$ & $-20.0$ & $-0.8$ & $+13.5$ \\
+\sens{price2} & $-89.2$ & $-50.2$ & $-29.8$ & $-9.9$ & $+5.5$ \\
+\sens{price3} & $-106.9$ & $-67.7$ & $-46.6$ & $-25.5$ & $-7.7$ \\
+\sens{growth1.6} & $-97.4$ & $-57.7$ & $-36.6$ & $-15.3$ & $+2.6$ \\
+\sens{ceiling} & $-64.7$ & $-26.8$ & $-12.3$ & $-6.6$ & $-4.1$ \\
+}
 \newcommand{\nTableScale}{%
 0 & 0.5 & 2.4 & $\infty$ & $>181$ & 36.3 & $-75.6$ & $-75.1$ \\
 0 & 1 & 5.5 & $\infty$ & $>181$ & 20.7 & $-45.7$ & $-47.9$ \\
 0 & 2 & 11.6 & $\infty$ & $>181$ & 12.1 & $-27.8$ & $-28.7$ \\
 0 & 4 & 23.6 & $\infty$ & $>181$ & 6.4 & $-15.4$ & $-14.6$ \\
+\midrule
+0.25 & 0.5 & 2.4 & 241 & $>100$ & 35.6 & $-20.2$ & $-20.0$ \\
+0.25 & 1 & 5.5 & 102 & 83 & 18.5 & $+2.5$ & $-4.1$ \\
+0.25 & 2 & 11.6 & 52 & 53 & 9.9 & $+12.1$ & $+9.1$ \\
+0.25 & 4 & 23.6 & 36 & 37 & 4.9 & $+15.3$ & $+14.7$ \\
 \midrule
 0.5 & 0.5 & 2.4 & 120 & $>72$ & 34.7 & $-2.6$ & $-3.8$ \\
 0.5 & 1 & 5.5 & 52 & 39 & 16.4 & $+14.6$ & $+10.7$ \\

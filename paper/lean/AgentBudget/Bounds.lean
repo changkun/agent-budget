@@ -17,14 +17,13 @@ variable {C : WithBot ℕ → ℕ → ℝ} {c₀ β μ D : ℝ}
 
 /-- The project starts with the debt of `D` items. If removing the debt of `D + k` items lowers
 the cost of any later item by at most `β (D + k) c₀` (cost may rise slowly, stop rising or fall),
-and every task costs at least `μ c₀`, then `β ≤ 4 μ / (N + D) ^ 2` rules out every schedule. -/
-theorem never_pays_of_rate_le (hc : 0 ≤ c₀) (hβ : 0 ≤ β) (hμ : 0 ≤ μ) (hN : 0 < N) (hD : 0 ≤ D)
+and every task costs at least `μ c₀`, no schedule pays when no single `β (D + k) (N - k)` is
+above `μ`. -/
+theorem never_pays_of_rate (hc : 0 ≤ c₀) (hμ : 0 ≤ μ)
     (hC : ∀ j < N, ∀ k ≤ j, C k j ≤ C ⊥ j)
     (hr : ∀ j < N, ∀ k ≤ j, C ⊥ j - C k j ≤ c₀ * (β * (D + k))) (hm : ∀ k, μ * c₀ ≤ m k)
-    (h : β ≤ 4 * μ / (N + D) ^ 2) (T : Finset ℕ) :
+    (h : ∀ k ≤ N, β * (D + k) * ((N : ℝ) - k) ≤ μ) (T : Finset ℕ) :
     total (fun T j => C (last T j) j) m N ∅ ≤ total (fun T j => C (last T j) j) m N T := by
-  have hN' : (0 : ℝ) < N := by exact_mod_cast hN
-  rw [le_div_iff₀ (by positivity)] at h
   by_contra hlt
   push Not at hlt
   obtain ⟨k, hk⟩ := (some_schedule_pays_iff (noSynergy_full hC)).1 ⟨T, hlt⟩
@@ -35,11 +34,56 @@ theorem never_pays_of_rate_le (hc : 0 ≤ c₀) (hβ : 0 ≤ β) (hμ : 0 ≤ μ
           sum_le_sum fun j hj => hr j (mem_Ico.1 hj).2 k (mem_Ico.1 hj).1
       _ = c₀ * (β * (D + k) * ((N : ℝ) - k)) := by
           rw [sum_const, Nat.card_Ico, nsmul_eq_mul, Nat.cast_sub hkN]; ring
-      _ ≤ c₀ * μ := by
-          refine mul_le_mul_of_nonneg_left ?_ hc
-          nlinarith [mul_nonneg hβ (sq_nonneg (D + 2 * k - N))]
+      _ ≤ c₀ * μ := mul_le_mul_of_nonneg_left (h k hkN) hc
       _ = μ * c₀ := by ring
   · rw [gain_full_late k hkN]; positivity
+
+/-- `β ≤ 4 μ / (N + D) ^ 2` is enough. -/
+theorem never_pays_of_rate_le (hc : 0 ≤ c₀) (hβ : 0 ≤ β) (hμ : 0 ≤ μ) (hN : 0 < N) (hD : 0 ≤ D)
+    (hC : ∀ j < N, ∀ k ≤ j, C k j ≤ C ⊥ j)
+    (hr : ∀ j < N, ∀ k ≤ j, C ⊥ j - C k j ≤ c₀ * (β * (D + k))) (hm : ∀ k, μ * c₀ ≤ m k)
+    (h : β ≤ 4 * μ / (N + D) ^ 2) (T : Finset ℕ) :
+    total (fun T j => C (last T j) j) m N ∅ ≤ total (fun T j => C (last T j) j) m N T := by
+  have hN' : (0 : ℝ) < N := by exact_mod_cast hN
+  rw [le_div_iff₀ (by positivity)] at h
+  refine never_pays_of_rate hc hμ hC hr hm (fun k _ => ?_) T
+  nlinarith [mul_nonneg hβ (sq_nonneg (D + 2 * k - N))]
+
+/-- With at least as much inherited debt as items to do, `β ≤ μ / (N D)` is enough. -/
+theorem never_pays_of_rate_le_inherited (hc : 0 ≤ c₀) (hβ : 0 ≤ β) (hμ : 0 ≤ μ) (hN : 0 < N)
+    (hD : N ≤ D) (hC : ∀ j < N, ∀ k ≤ j, C k j ≤ C ⊥ j)
+    (hr : ∀ j < N, ∀ k ≤ j, C ⊥ j - C k j ≤ c₀ * (β * (D + k))) (hm : ∀ k, μ * c₀ ≤ m k)
+    (h : β ≤ μ / (N * D)) (T : Finset ℕ) :
+    total (fun T j => C (last T j) j) m N ∅ ≤ total (fun T j => C (last T j) j) m N T := by
+  have hN' : (0 : ℝ) < N := by exact_mod_cast hN
+  have hD' : 0 < D := hN'.trans_le hD
+  rw [le_div_iff₀ (by positivity)] at h
+  refine never_pays_of_rate hc hμ hC hr hm (fun k _ => ?_) T
+  have hk : (0 : ℝ) ≤ k := Nat.cast_nonneg k
+  nlinarith [mul_nonneg hβ (mul_nonneg hk (sub_nonneg.2 hD)), mul_nonneg hβ (mul_nonneg hk hk)]
+
+/-- Maintenance may also slow the debt that builds up after it, and tasks may help each other. If
+item `j` never carries more than `β (D + j) c₀` of debt that maintenance can take away, no
+schedule pays when all of that debt together costs no more than one task. -/
+theorem never_pays_of_total_le (hc : 0 ≤ c₀) (hμ : 0 ≤ μ)
+    (hr : ∀ T, ∀ j < N, c ∅ j - c T j ≤ c₀ * (β * (D + j))) (hm : ∀ k, μ * c₀ ≤ m k)
+    (h : β * (N * (N - 1) + 2 * D * N) ≤ 2 * μ) (T : Finset ℕ) :
+    total c m N ∅ ≤ total c m N T := by
+  have hm0 : ∀ k, 0 ≤ m k := fun k => (mul_nonneg hμ hc).trans (hm k)
+  rcases T.eq_empty_or_nonempty with rfl | ⟨k, hk⟩
+  · exact le_rfl
+  rw [← sub_nonpos, total_saving, sub_nonpos]
+  have hsum : ∀ n : ℕ, ∑ j ∈ range n, c₀ * (β * (D + j)) = c₀ * (β * (n * (n - 1) + 2 * D * n)) / 2 := by
+    intro n
+    induction n with
+    | zero => simp
+    | succ n ih => rw [sum_range_succ, ih]; push_cast; ring
+  calc gain c N T ≤ ∑ j ∈ range N, c₀ * (β * (D + j)) :=
+        sum_le_sum fun j hj => hr T j (mem_range.1 hj)
+    _ = c₀ * (β * (N * (N - 1) + 2 * D * N)) / 2 := hsum N
+    _ ≤ μ * c₀ := by nlinarith [mul_le_mul_of_nonneg_left h hc]
+    _ ≤ m k := hm k
+    _ ≤ ∑ k ∈ T, m k := single_le_sum (fun i _ => hm0 i) hk
 
 /-- The same when repairs are never complete: the real cost under any schedule is at least what
 full repairs at the same times would give. -/

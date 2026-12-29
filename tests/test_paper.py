@@ -1,13 +1,16 @@
 """Checks the propositions of paper/main.tex by summing item by item."""
 import itertools
+import json
 import math
 import random
 import unittest
+from pathlib import Path
 from statistics import fmean
 
 from harness import config
+from harness.loop import Plan
 from harness.sim_model import SimWorld
-from paper import model as M
+from paper import model as M, simulate
 
 
 def total(n, beta, mu, repairs, drop=None):
@@ -236,6 +239,42 @@ class Rules(unittest.TestCase):
             seen.add((debt > 0, pays))
         self.assertEqual(len(seen), 4)
 
+    def test_bound_when_maintenance_also_slows_later_debt(self):
+        rng = random.Random(9)
+        for _ in range(400):
+            n, debt, mu = rng.randint(2, 40), rng.uniform(0, 20), rng.uniform(0.2, 6)
+            beta = M.beta_never_slowed(n, mu, debt)
+            plain = sum(1 + beta * (debt + j) for j in range(n))
+            tasks = {j: (rng.random(), rng.random()) for j in rng.sample(range(n), rng.randint(1, min(4, n)))}
+            left, rate, cost = beta * debt, beta, 0.0
+            for j in range(n):          # each task removes part of the debt and slows what follows
+                if j in tasks:
+                    left, rate, cost = left * tasks[j][0], rate * tasks[j][1], cost + mu
+                cost += 1 + left
+                left += rate
+            self.assertGreaterEqual(cost, plain - 1e-9)
+            # one task before the first item that removes the debt and stops it pays just above it
+            self.assertGreater(1.01 * (plain - n), mu)
+        self.assertAlmostEqual(M.beta_never_slowed(30, 2) / M.beta_never(30, 2), 0.517, places=3)
+
+    def test_cost_that_levels_off_may_never_pay_back(self):
+        """The example in section 4: 4% per item up to a ceiling, repaired every 8 items."""
+        def net(ceiling, n, every=8, mu=2.0):
+            h = [min(0.04 * a, ceiling) for a in range(n)]
+            return list(itertools.accumulate(
+                h[j] - h[j % every] - (mu if j and j % every == 0 else 0) for j in range(n)))
+        low, high = net(0.35, 2000), net(0.45, 2000)
+        self.assertLessEqual(max(low), 0)
+        self.assertLess(low[-1], low[999] - 30)
+        self.assertGreater(min(high[40:]), 0)
+        self.assertGreater(high[-1], high[999] + 50)
+
+    def test_several_partial_repairs_can_pay_when_one_does_not(self):
+        cost = lambda repairs, j: 1 + min(1, 2 - sum(k <= j for k in repairs))
+        spend = lambda repairs: sum(cost(repairs, j) for j in range(4)) + len(repairs)
+        self.assertTrue(all(spend((k,)) >= spend(()) for k in range(4)))
+        self.assertLess(spend((0, 1)), spend(()))
+
     def test_debts_that_multiply(self):
         rng = random.Random(5)
         for _ in range(400):
@@ -244,6 +283,57 @@ class Rules(unittest.TestCase):
             self.check(self.gains(lambda t, j: a[j - self.last([k for k in t if k % 2], j)]
                                   * b[j - self.last([k for k in t if k % 2 == 0], j)], n),
                        n, rng.uniform(0.1, 4))
+
+
+class ChangedAssumptions(unittest.TestCase):
+    """Section 7.5: the runs with one assumption changed."""
+
+    @classmethod
+    def setUpClass(cls):
+        w = SimWorld(M.params(0), "", 0)
+        cost = M.item_cost(w).mean
+        cls.plan = Plan(budget=4.5 * cost, cap=2 * cost, maint_cap=2 * cost, calib_mean=cost, calib_quantile=cost, calib_costs=[],
+                        baseline={**w.metrics(), "avg_input_tokens": w.impl_input()})
+
+    def run_one(self, setting, strength=0.5, name="all"):
+        return simulate.changed_run((strength, name, setting, simulate.WEEKS, 1, self.plan))["items"]
+
+    def test_unchanged_setting_equals_the_main_run(self):
+        for name in ("none", "all"):
+            self.assertEqual(self.run_one("base", name=name),
+                             simulate.one_run((0.5, name, 1.0, "", 1, self.plan))["items"])
+
+    def test_each_change_moves_the_result_the_expected_way(self):
+        base = self.run_one("base")[-1]
+        self.assertGreater(self.run_one("carry")[-1], base)
+        self.assertGreater(self.run_one("budget9")[-1], base)
+        self.assertLess(self.run_one("price3")[-1], base)
+        self.assertGreater(self.run_one("ceiling", 1.0, "none")[-1], self.run_one("base", 1.0, "none")[-1])
+
+    def test_ceiling_bounds_the_item_cost(self):
+        w = simulate.Ceiling(M.params(1.0), "", 0, 13)
+        base = M.per_delivered(w)
+        for _ in range(200):
+            M.drift(w)
+        plain = SimWorld(M.params(1.0), "", 0)
+        for _ in range(13):
+            M.drift(plain)
+        self.assertAlmostEqual(M.per_delivered(w) / base, M.premium_curve(M.params(1.0), 13)[13])
+
+
+class MeasuredTable(unittest.TestCase):
+    """The table of real measurements in section 2.4 is typed by hand; compare it with the data."""
+
+    def test_matches_the_published_summary(self):
+        root = Path(__file__).parent.parent
+        rows = json.loads((root / "docs/data/capability/summary.json").read_text())["E5_matrix_sonnet_maintainer"]
+        text = (root / "paper/main.tex").read_text(encoding="utf-8")
+        block = text[text.index("\\label{tab:real}"):]
+        block = block[:block.index("\\end{table}")]
+        self.assertEqual(len(rows), block.count("($"))
+        for r in rows:
+            cell = "$%+.1f$ ($%+.1f$, $%+.1f$)" % tuple(100 * r[k] for k in ("pi", "pi_lo", "pi_hi"))
+            self.assertIn(cell, block, (r["producer"], r["consumer"]))
 
 
 if __name__ == "__main__":

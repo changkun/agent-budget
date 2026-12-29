@@ -1,8 +1,9 @@
 # Paper: modeling and simulation
 
 `modeling-and-simulation.pdf` (Chinese, English abstract): the cost model, its proofs, and a
-simulation that applies them. The derivations and the simulation use no measured data; section 2.4
-cites measurements to explain what the model leaves open. Building it calls no model.
+simulation that applies them. The derivations and the simulation use no measured data. Section 2.4
+reports measurements, two of them from this repository, and sections 6.2 and 9 compare the assumed
+coefficients with them. Building it calls no model.
 
 | File | Content |
 |---|---|
@@ -11,9 +12,10 @@ cites measurements to explain what the model leaves open. Building it calls no m
 | `simulate.py` | runs the simulator in `harness/` and writes `data/` and `numbers.tex` |
 | `lean/` | machine-checked proofs of the propositions, see [lean/README.md](lean/README.md) |
 | `data/results.csv` | net gain by effect strength, maintenance set, threshold scale and week |
+| `data/sensitivity.csv` | net gain when one assumption is changed, by effect strength |
 
 ```
-python3 -m paper.simulate                  # from the repository root, about a minute
+python3 -m paper.simulate                  # from the repository root, about 5 minutes
 python3 -m unittest tests.test_paper       # checks every proposition by brute force
 cd paper && latexmk -xelatex -outdir=build main.tex
 cp build/main.pdf modeling-and-simulation.pdf

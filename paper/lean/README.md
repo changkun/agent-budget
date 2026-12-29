@@ -30,14 +30,17 @@ than Lean's three standard ones (`propext`, `Classical.choice`, `Quot.sound`).
 | Paper | Theorem | File |
 |---|---|---|
 | Section 2.3: three cases without synergy | `noSynergy_full`, `noSynergy_lasting`, `noSynergy_kinds` and `noSynergy_prod` | `Model.lean` |
-| Section 2.3: a case with synergy | `synergy_example` | |
+| Section 2.3: assumption 2, maintenance affects later items only | `Causal` (a definition) | |
+| Section 2.3: two cases with synergy | `synergy_example`, `synergy_example_partial` | |
 | Proposition 1 | `delivers_ge`, `delivers_le`, `delivers_more` | |
-| Proposition 2 | `one_task_iff` | |
+| Proposition 2 | `one_task_iff_from` (from `one_task_iff` and assumption 2) | |
 | Proposition 3 | `extra_repair` | |
 | Proposition 4 | `saving_le_sum`, `some_schedule_pays_iff` | |
-| Proposition 5 | `never_pays_of_rate_le` | `Bounds.lean` |
-| Proposition 5, incomplete repairs | `never_pays_partial` | |
-| Proposition 5, tasks decided on the way | `never_pays_adaptive` | |
+| Proposition 5 (a) | `never_pays_of_rate_le` | `Bounds.lean` |
+| Proposition 5 (a), incomplete repairs | `never_pays_partial` | |
+| Proposition 5 (a), tasks decided on the way | `never_pays_adaptive` | |
+| Proposition 5 (a), more inherited debt than items to do | `never_pays_of_rate_le_inherited` | |
+| Proposition 5 (b) | `never_pays_of_total_le` | |
 | Proposition 6 | `half_test`, `some_schedule_pays_iff_half` | |
 | Proposition 7 | `saving_split`, `useless_kind` | `Model.lean` |
 | Proposition 8 (a), and larger drops or cheaper tasks | `rule_saving`, `lasting_saving_ge` | `Threshold.lean` |

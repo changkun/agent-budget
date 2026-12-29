@@ -95,6 +95,26 @@ end
 
 variable {c : Finset ℕ → ℕ → ℝ} {m : ℕ → ℝ} {N : ℕ}
 
+/-! ## Maintenance acts forwards only -/
+
+/-- The cost of item `j` depends only on the tasks done before it. -/
+def Causal (c : Finset ℕ → ℕ → ℝ) : Prop := ∀ T j, c T j = c (T.filter (· ≤ j)) j
+
+/-- Then the saving of a task before item `k` comes from the items `k, …, N - 1` only. -/
+theorem gain_from (h : Causal c) (k : ℕ) : gain c N {k} = ∑ j ∈ Ico k N, (c ∅ j - c {k} j) := by
+  have h0 : ∀ j < k, c ∅ j - c {k} j = 0 := fun j hj => by
+    rw [h {k} j, filter_singleton, ite_eq_right (by omega), sub_self]
+  symm
+  refine sum_subset (fun j hj => mem_range.2 (mem_Ico.1 hj).2) fun j hj hj' => h0 j ?_
+  by_contra hc
+  exact hj' (mem_Ico.2 ⟨not_lt.1 hc, mem_range.1 hj⟩)
+
+/-- One task before item `k` pays if and only if it saves more than it costs on the items after
+it. -/
+theorem one_task_iff_from (h : Causal c) (k : ℕ) :
+    total c m N {k} < total c m N ∅ ↔ m k < ∑ j ∈ Ico k N, (c ∅ j - c {k} j) := by
+  rw [one_task_iff, gain_from h]
+
 /-! ## Two kinds of maintenance without synergy -/
 
 /-- The most recent task at or before item `j`; `⊥` if there is none. -/
@@ -322,6 +342,29 @@ theorem synergy_example : ∃ (c : Finset ℕ → ℕ → ℝ) (m : ℕ → ℝ)
       · subst h1; norm_num [sum_range_succ]
       · norm_num [Ne.symm h0, Ne.symm h1]
   · norm_num [total, sum_range_succ]
+
+/-- The same with one kind of debt and partial repairs. The debt is worth two repairs, and the cost
+stops rising at the debt of one: a single repair changes nothing, two of them pay. -/
+theorem synergy_example_partial : ∃ (c : Finset ℕ → ℕ → ℝ) (m : ℕ → ℝ),
+    (∀ k, ¬ total c m 4 {k} < total c m 4 ∅) ∧ total c m 4 {0, 1} < total c m 4 ∅ := by
+  refine ⟨fun T j => 1 + min 1 (2 - ((T.filter (· ≤ j)).card : ℝ)), fun _ => 1, ?_, ?_⟩
+  · intro k
+    rw [one_task_iff, gain, sum_eq_zero]
+    · norm_num
+    · intro j _
+      have h1 : ((({k} : Finset ℕ).filter (· ≤ j)).card : ℝ) ≤ 1 := by
+        exact_mod_cast (card_filter_le _ _).trans (card_singleton k).le
+      rw [min_eq_left (by simp : (1 : ℝ) ≤ 2 - ((∅ : Finset ℕ).filter (· ≤ j)).card),
+        min_eq_left (by linarith), sub_self]
+  · have h0 : ((({0, 1} : Finset ℕ).filter (· ≤ 0)).card : ℝ) = 1 := by
+      exact_mod_cast (by decide : (({0, 1} : Finset ℕ).filter (· ≤ 0)).card = 1)
+    have h : ∀ j, 1 ≤ j → ((({0, 1} : Finset ℕ).filter (· ≤ j)).card : ℝ) = 2 := by
+      intro j hj
+      rw [filter_true_of_mem (by intro x hx; simp at hx; omega)]
+      norm_num
+    simp only [total, sum_range_succ, sum_range_zero, h0, h 1 le_rfl, h 2 (by omega),
+      h 3 (by omega), filter_empty, card_empty]
+    norm_num
 
 /-! ## Debts whose effects add up -/
 

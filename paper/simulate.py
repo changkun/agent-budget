@@ -1,10 +1,11 @@
 """Run every simulation in the paper and write its data. No model is called, nothing is paid.
 
-    python3 -m paper.simulate        # about a minute on 4 cores
+    python3 -m paper.simulate        # about five minutes on 4 cores
 
 The weekly loop and the simulated codebase are those of harness/, unchanged. Output:
-data/results.csv (one row per effect strength, maintenance set and week), data/fig_*.csv (what
-the figures plot) and numbers.tex (every simulated or computed number quoted in the text).
+data/results.csv (one row per effect strength, maintenance set and week), data/sensitivity.csv
+(one row per changed assumption and strength), data/fig_*.csv (what the figures plot) and
+numbers.tex (every simulated or computed number quoted in the text).
 """
 from __future__ import annotations
 
@@ -30,6 +31,17 @@ STRENGTHS = (0.0, 0.25, 0.5, 0.75, 1.0, 1.5)
 SETS = {"none": (), "tests": ("tests",), "refactor": ("refactor",), "knowledge": ("knowledge",),
         "security": ("security",), "all": M.AGENTS}
 SCALES = (0.5, 1.0, 2.0, 4.0)
+SCALE_STRENGTHS = (0.0, 0.25, 0.5, 1.0)
+SENS_REPS, LONG = 200, 120                    # repetitions of a changed setting; long horizon in weeks
+MEASURED = 0.125    # strength whose premium after 29 items is about the largest one measured
+SENS_STRENGTHS = (0.0, MEASURED, 0.25, 0.5, 1.0)
+CEILING = 2.2       # item cost relative to the start at which growth stops in setting "ceiling"
+# changed assumption -> what changes; everything else stays as in the main runs
+SETTINGS = {
+    "base": {}, "carry": {"carry": True}, "budget3": {"budget": 3.0}, "budget9": {"budget": 9.0},
+    "thr0.5": {"thr": 0.5}, "thr2": {"thr": 2.0}, "carry+thr3": {"carry": True, "thr": 3.0},
+    "price0.5": {"price": 0.5}, "price1.5": {"price": 1.5}, "price2": {"price": 2.0},
+    "price3": {"price": 3.0}, "growth1.6": {"growth": 1.6}, "ceiling": {"ceiling": True}}
 EXP, THR = config.experiment(), config.thresholds()
 PRICES = config.model_prices(config.prices()["sim_model"])
 
@@ -65,6 +77,61 @@ def scaled(thr: dict, scale: float) -> dict:
     for k in ("dup_rel_rise_gt", "max_file_rel_rise_gt"):
         out["refactor"][k] *= scale
     return out
+
+
+class Ceiling(SimWorld):
+    """Debt stops raising the item cost beyond the state reached after `items` items."""
+
+    def __init__(self, params: dict, root_seed: str, rep: int, items: int):
+        super().__init__(params, root_seed, rep)
+        w = SimWorld(params, "", 0)
+        for _ in range(items):
+            M.drift(w)
+        self.limit = w.state
+
+    def _limited(self, effect) -> float:
+        own = self.state
+        self.state = {k: max(x, self.limit[k]) if k == "coverage" else min(x, self.limit[k])
+                      for k, x in own.items()}
+        try:
+            return effect(self)
+        finally:
+            self.state = own
+
+    def impl_input(self) -> float:
+        return self._limited(SimWorld.impl_input)
+
+    def pass_factor(self) -> float:
+        return self._limited(SimWorld.pass_factor)
+
+
+def changed_run(job) -> dict:
+    """One run with a changed assumption (SETTINGS); returns items delivered by week."""
+    strength, name, setting, weeks, rep, plan = job
+    c, p = SETTINGS[setting], M.params(strength)
+    for m in p["maint"].values():
+        m["base_input"] *= c.get("price", 1.0)
+        m["output"] *= c.get("price", 1.0)
+        m["loc_exponent"] = c.get("growth", m["loc_exponent"])
+    w = SimWorld(p, SEED, rep)
+    if c.get("ceiling"):
+        curve = M.premium_curve(p, 400, plan.cap) if strength else [1.0]
+        w = Ceiling(p, SEED, rep, next((k for k, x in enumerate(curve) if x >= CEILING), len(curve)))
+    if "budget" in c:
+        plan = replace(plan, budget=plan.budget * c["budget"] / EXP["budget_multiplier"])
+    thr = {a: {k: x * (c.get("thr", 1.0) if k.endswith("_gt") else 1.0) for k, x in v.items()}
+           for a, v in THR.items()}
+    log = Memory()
+
+    def keep_unspent(_week, state) -> None:
+        if c.get("carry"):
+            state.carry -= log.tables["weeks"][-1]["unused_usd"]
+
+    run_series(SimExecutor(w, PRICES, "sim"), SimMetrics(w), plan,
+               dict(EXP, weeks=weeks, maint_order=list(SETS[name])), thr,
+               [f"B{i}" for i in range(16 * weeks)], log,
+               Ident("sim", "paper", "maint" if SETS[name] else "nomaint", rep), on_week_end=keep_unspent)
+    return {"items": list(accumulate(r["completed_items"] for r in log.tables["weeks"]))}
 
 
 def make_plan() -> Plan:
@@ -180,6 +247,35 @@ def t95(df: int) -> float:
     return x
 
 
+def premium_after(strength: float, items: int, cap: float) -> float:
+    """How much dearer the next item is without maintenance than after tests and refactoring."""
+    w = SimWorld(M.params(strength), "", 0)
+    M.drift(w, items)
+    before = M.per_delivered(w, cap)
+    w.apply_maint("tests")
+    w.apply_maint("refactor")
+    return before / M.per_delivered(w, cap) - 1
+
+
+def runs_for_bound(n: int, mu: float, cv: float) -> int:
+    """Runs of n items without maintenance that show beta < 4 mu / n^2 (one-sided 95%, power
+    80%) by the slope of item cost, when the true beta is 0."""
+    need = (2.486 * cv / M.beta_never(n, mu)) ** 2 * 12 / (n * (n * n - 1))
+    return max(1, math.ceil(need))
+
+
+def pairs_for_split(n: int, drop: float, mu: float, cv: float) -> int:
+    """Pairs of branches that show a net saving n*drop - mu (90% interval, power 80%); every item
+    has variation cv, the task 0.2."""
+    sd = math.sqrt(2 * n * cv ** 2 + (0.2 * mu) ** 2)
+    return math.ceil((2.486 * sd / (n * drop - mu)) ** 2)
+
+
+def last_behind(diff: list[float]) -> int:
+    """Last week in which the maintenance group is behind (0 = never)."""
+    return max((i + 1 for i, d in enumerate(diff) if d < 0), default=0)
+
+
 def pairs_needed(diffs: list[int], power: float = 0.8) -> int:
     """Fewest pairs for which a 90% t interval excludes 0 with this probability (resampled)."""
     rng = random.Random(SEED)
@@ -222,18 +318,24 @@ def main() -> None:
     for s in STRENGTHS:
         for name in SETS:
             keys.append((s, name, 1.0))
-        if s in (0.0, 0.5, 1.0):
+        if s in SCALE_STRENGTHS:
             keys += [(s, "refactor", x) for x in SCALES if x != 1.0]
     extra = [(s, n, 1.0, "sure") for s in (0.5, 1.0) for n in ("none", "refactor")] + [(1.0, "knowledge", 1.0, "fixable")]
     todo = [(*k, "") for k in keys] + extra
     jobs = [(*k, rep, plan) for k in todo for rep in range(1, REPS + 1)]
+    sens = [(s, n, x, WEEKS) for x in SETTINGS for s in SENS_STRENGTHS for n in ("none", "all")]
+    sens += [(s, n, "base", LONG) for s in (0.0, MEASURED, 0.25, 1.0) for n in ("none", "all")]
+    sens += [(0.25, n, "carry", LONG) for n in ("none", "all")]
+    more_jobs = [(*k, rep, plan) for k in sens for rep in range(1, SENS_REPS + 1)]
     cells = [(b / 1000, n, 2.0, 8) for b in (0, 5, 10, 15, 20, 30, 40, 50, 60) for n in (16, 24, 32, 48, 64, 80, 96)]
     with ProcessPoolExecutor() as pool:
         flat = list(pool.map(one_run, jobs, chunksize=25))
+        got = [r["items"] for r in pool.map(changed_run, more_jobs, chunksize=25)]
         ideal = list(pool.map(ideal_cell, cells, chunksize=2))
         pred = dict(zip(keys, pool.map(prediction, [(*k, budget) for k in keys])))
     by_job = {k: flat[i * REPS:(i + 1) * REPS] for i, k in enumerate(todo)}
     sim = {k: by_job[(*k, "")] for k in keys}
+    changed = {k: got[i * SENS_REPS:(i + 1) * SENS_REPS] for i, k in enumerate(sens)}
 
     results = {}
     for s, name, x in keys:
@@ -336,6 +438,8 @@ def main() -> None:
     num["PairLow"], num["PairHigh"] = signed(one["p5"], 0), signed(one["p95"], 0)
     num["PairsNeeded"] = str(pairs_needed([b["items"][7] - a["items"][7] for a, b in
                                            zip(sim[1.0, "none", 1.0], sim[1.0, "all", 1.0])]))
+    num["PairsIndependent"] = str(pairs_needed([b["items"][7] - a["items"][7] for a, b in zip(
+        sim[1.0, "none", 1.0], sim[1.0, "all", 1.0][1:] + sim[1.0, "all", 1.0][:1])]))
     num["MaxSe"] = f"{max(r['se'] for r in results.values()):.2f}"
     errs = [abs(r["model_items_without"] / r["items_without"] - 1) for (s, n_, x, t), r in results.items()
             if n_ == "none" and t in (8, 16, 26, 52)]
@@ -348,6 +452,11 @@ def main() -> None:
     num["ScatterWrongMax"] = f"{max((abs(r['diff']) for r in wrong), default=0):.1f}"
     num["ScatterWrongSimPositive"] = str(sum(r["diff"] > 0 for r in wrong))
     num["ScatterWrong"] = str(len(wrong))
+    free = [r for r in clear if r["strength"] and r["set"] != "security"]   # sign not fixed by design
+    num["ScatterFixed"], num["ScatterFree"] = str(len(clear) - len(free)), str(len(free))
+    num["ScatterFreeSame"] = str(sum(r["diff"] * r["model_diff"] > 0 for r in free))
+    num["ScatterFreeSimple"] = str(max(sum((r["strength"] * r["week"] > c) == (r["diff"] > 0) for r in free)
+                                       for c in range(80)))
     num["ScatterMae"] = f"{fmean(abs(r['diff'] - r['model_diff']) for r in pts):.1f}"
     num["ScatterMaxGap"] = f"{max(abs(r['diff'] - r['model_diff']) for r in pts):.1f}"
     good = [c for c in ideal if abs(c["diff"]) > 2 * c["se"]]
@@ -367,6 +476,55 @@ def main() -> None:
             num[f"Even{key.capitalize()}{tag}"] = f"{e[key]:.1f}"
             num[f"Gap{key.capitalize()}{tag}"] = f"{abs(round(100 * (e['breakeven'] / e[key] - 1)))}"
         num["GapSure" + tag] = f"{100 * (want / got - 1):.0f}"
+    # changed assumptions, all four kinds
+    rows = []
+    for x in SETTINGS:
+        for s in SENS_STRENGTHS:
+            a, b = changed[s, "none", x, WEEKS], changed[s, "all", x, WEEKS]
+            d = [[v[t] - u[t] for u, v in zip(a, b)] for t in range(WEEKS)]
+            rows.append({"setting": x, "strength": s, **{f"diff{t}": fmean(d[t - 1]) for t in (8, 26, 52, 60)},
+                         "se52": stdev(d[51]) / math.sqrt(SENS_REPS),
+                         "last_behind": last_behind([fmean(q) for q in d])})
+    write("sensitivity.csv", rows)
+    sens52 = {(r["setting"], r["strength"]): r["diff52"] for r in rows}
+    others = [r for r in rows if r["strength"] == MEASURED]
+    num["SensSettings"] = str(len(SETTINGS))
+    num["SensMeasuredAhead"] = str(sum(r["diff52"] > 2 * r["se52"] for r in others))
+    num["SensReps"], num["Long"] = str(SENS_REPS), str(LONG)
+    num["SensMaxSe"] = f"{max(r['se52'] for r in rows):.1f}"
+    for tag, key in (("PriceHigh", "price1.5"), ("PriceDouble", "price2"),
+                     ("PriceTriple", "price3"), ("Growth", "growth1.6"), ("Ceiling", "ceiling")):
+        num["Sens" + tag + "Mid"] = signed(sens52[key, 0.5])
+        num["Sens" + tag + "Full"] = signed(sens52[key, 1.0])
+    worst = next(r for r in rows if (r["setting"], r["strength"]) == ("price3", 0.5))
+    num["PriceTripleMidEight"], num["PriceTripleMidSixty"] = signed(worst["diff8"]), signed(worst["diff60"])
+    num["CarryLowFiftyTwo"] = signed(sens52["carry", 0.25])
+    num["CarryFullEight"] = signed(next(r["diff8"] for r in rows if (r["setting"], r["strength"]) == ("carry", 1.0)))
+    for tag, key in (("LongMeasured", (MEASURED, "base")), ("LongLow", (0.25, "base")), ("LongLowCarry", (0.25, "carry"))):
+        a, b = (changed[key[0], n, key[1], LONG] for n in ("none", "all"))
+        num[tag] = str(last_behind([fmean(v[t] - u[t] for u, v in zip(a, b)) for t in range(LONG)]))
+    # debt matters (s = 1) or does not (s = 0), equally likely: deliveries against time for 50 items
+    for tag, n in (("Plain", "none"), ("Maint", "all")):
+        num["Mixed" + tag] = f"{fmean(results[s, 'none', 1.0, 52]['items_without'] + (results[s, n, 1.0, 52]['diff'] if n == 'all' else 0) for s in (0.0, 1.0)):.1f}"
+        num["MixedWeeks" + tag] = f"{fmean(next(i + 1 for i, k in enumerate(r) if k >= 50) for s in (0.0, 1.0) for r in changed[s, n, 'base', LONG]):.0f}"
+    for tag, s in (("Measured", MEASURED), ("Low", 0.25), ("Mid", 0.5), ("Full", 1.0)):
+        num["Premium" + tag] = f"{100 * premium_after(s, 29, plan.cap):.0f}"
+    # price of one round of tests and refactoring after 29 items, in items on the maintained code
+    for tag, s in (("Measured", MEASURED), ("Mid", 0.5)):
+        w = SimWorld(M.params(s), "", 0)
+        M.drift(w, 29)
+        pay = sum(M.maint_cost(w, a) for a in ("tests", "refactor"))
+        w.apply_maint("tests")
+        w.apply_maint("refactor")
+        num["RoundPrice" + tag] = f"{pay / M.per_delivered(w, plan.cap):.1f}"
+    # end of the horizon: price of bringing the unmaintained code back, in clean items
+    w = SimWorld(M.params(1.0), "", 0)
+    M.drift(w, results[1.0, "none", 1.0, 8]["model_items_without"])
+    num["CatchUpFullEight"] = f"{sum(M.maint_cost(w, a) / w.p['maint'][a]['p_success'] for a in ('tests', 'refactor', 'knowledge')) / c0:.1f}"
+    for tag, n in (("Thirty", 30), ("Hundred", 100)):
+        num["BoundRuns" + tag] = str(runs_for_bound(n, 2, 0.55))
+        num["BoundRunsQuiet" + tag] = str(runs_for_bound(n, 2, 0.12))
+    num["SplitPairs"], num["SplitPairsQuiet"] = (str(pairs_for_split(30, 0.1, 2, v)) for v in (0.55, 0.12))
     num["KnowledgeTasksFixable"] = "%.0f" % fmean(r["tasks"][51] for r in by_job[1.0, "knowledge", 1.0, "fixable"])
     num["RefactorLowTwentySix"] = signed(results[0.25, "refactor", 1.0, 26]["diff"])
     num["ClosedLow"], num["ClosedHigh"] = f"{100 * min(ratio):.0f}", f"{100 * max(ratio):.0f}"
@@ -383,6 +541,7 @@ def main() -> None:
         num[f"RefactorRate{tag}"] = f"{100 * fixable:.1f}"
         num[f"RefactorInterval{tag}"] = f"{math.sqrt(2 * mu / fixable):.0f}"
     for tag, n in (("Thirty", 30), ("Hundred", 100)):
+        num[f"BetaSlow{tag}"] = f"{100 * M.beta_never_slowed(n, 2):.2f}"
         num[f"BetaNever{tag}"] = f"{100 * M.beta_never(n, 2):.2f}"
         num[f"ExtraShare{tag}"] = f"{100 * (M.cost_plain(n, M.beta_never(n, 2)) / n - 1):.0f}"
     w = SimWorld(M.params(1.0), "", 0)
@@ -391,7 +550,7 @@ def main() -> None:
     num["KnowledgeDrop"] = f"{100 * (1 - w.impl_input() / x0):.0f}"
     num["MaintShareNull"] = f"{100 * -results[0.0, 'all', 1.0, 52]['diff'] / results[0.0, 'none', 1.0, 52]['items_without']:.0f}"
     rows = []
-    for s in (0.0, 0.5, 1.0):
+    for s in SCALE_STRENGTHS:
         for x in SCALES:
             t = refactor_terms(M.params(s), x)
             r = results[s, "refactor", x, 52]
@@ -401,7 +560,7 @@ def main() -> None:
                          "sim": f"{even_sim:.0f}" if even_sim else f"$>{path[-1]['items_without']:.0f}$", "diff52": r["diff"], "tasks52": r["tasks"], "model52": r["model_diff"]})
     write("table_scale.csv", rows)
 
-    more = [results[s, "refactor", 0.5, 52]["tasks"] / results[s, "refactor", 1.0, 52]["tasks"] for s in (0.0, 0.5, 1.0)]
+    more = [results[s, "refactor", 0.5, 52]["tasks"] / results[s, "refactor", 1.0, 52]["tasks"] for s in SCALE_STRENGTHS]
     for tag, s in (("Null", 0.0), ("Full", 1.0)):
         for group, n in (("Plain", "none"), ("Maint", "all")):
             num[f"Lost{group}{tag}"] = f"{100 * fmean(fmean(r['unused'][:52]) for r in sim[s, n, 1.0]):.0f}"
@@ -410,7 +569,10 @@ def main() -> None:
     def tex(x: float) -> str:
         return r"$\infty$" if math.isinf(x) else f"{x:.0f}"
 
-    body = {"TableScale": "".join(
+    body = {"TableSens": "".join(
+                f"\\sens{{{x}}} & " + " & ".join(signed(sens52[x, s]) for s in SENS_STRENGTHS) + " \\\\\n"
+                for x in SETTINGS),
+            "TableScale": "".join(
                 f"{r['strength']:g} & {r['scale']:g} & {r['interval']:.1f} & {tex(r['breakeven'])} & {r['sim']} & "
                 f"{r['tasks52']:.1f} & {signed(r['diff52'])} & {signed(r['model52'])} \\\\\n"
                 + ("\\midrule\n" if r["scale"] == SCALES[-1] and r["strength"] < 1 else "") for r in rows),
