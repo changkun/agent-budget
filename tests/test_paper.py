@@ -139,5 +139,77 @@ class Propositions(unittest.TestCase):
         self.assertEqual(out["tasks"], 0)
 
 
+class WeakerAssumptions(unittest.TestCase):
+    """Section 6: every schedule of up to six items, on random costs."""
+
+    @staticmethod
+    def gains(cost, n):
+        base = sum(cost((), j) for j in range(n))
+        return {t: base - sum(cost(t, j) for j in range(n))
+                for r in range(n + 1) for t in itertools.combinations(range(n), r)}
+
+    def check(self, gains, n, mu):
+        """No synergy, and some schedule pays exactly when one task alone pays."""
+        for t, saved in gains.items():
+            self.assertLessEqual(saved, sum(gains[(k,)] for k in t) + 1e-9)
+        pays = any(saved > len(t) * mu + 1e-9 for t, saved in gains.items())
+        self.assertEqual(pays, any(gains[(k,)] > mu + 1e-9 for k in range(n)))
+        return pays
+
+    @staticmethod
+    def last(t, j):
+        return max((k for k in t if k <= j), default=0)
+
+    def test_full_repair_with_arbitrary_item_costs(self):
+        rng, seen = random.Random(3), set()
+        for _ in range(400):
+            n, mu = rng.randint(2, 6), rng.uniform(0.1, 4)
+            table = [[0.0] * n for _ in range(n)]
+            for j in range(n):
+                table[0][j] = rng.uniform(1, 5)
+                for k in range(1, j + 1):
+                    table[k][j] = table[0][j] - rng.uniform(0, 1) * rng.choice((0.1, 1))
+            pays = self.check(self.gains(lambda t, j: table[self.last(t, j)][j], n), n, mu)
+            beta = max((table[0][j] - table[k][j]) / k for j in range(n) for k in range(1, j + 1))
+            if beta <= 4 * mu / n ** 2:
+                self.assertFalse(pays)
+            seen.add((beta <= 4 * mu / n ** 2, pays))
+        self.assertEqual(seen, {(True, False), (False, False), (False, True)})
+
+    def test_any_growth_compares_the_two_halves(self):
+        rng, seen = random.Random(4), set()
+        for _ in range(400):
+            half, mu = rng.randint(1, 3), rng.uniform(0.1, 4)
+            h = sorted(rng.uniform(0, 3) for _ in range(2 * half))
+            pays = self.check(self.gains(lambda t, j: 1 + h[j - self.last(t, j)], 2 * half),
+                              2 * half, mu)
+            self.assertEqual(pays, sum(h[half:]) - sum(h[:half]) > mu)
+            seen.add(pays)
+        self.assertEqual(seen, {True, False})
+
+    def test_inherited_debt_tightens_the_bound(self):
+        rng, seen = random.Random(6), set()
+        for _ in range(400):
+            n, debt, mu = rng.randint(2, 6), rng.randint(0, 12), rng.uniform(0.1, 4)
+            beta = rng.uniform(0, 2) * 4 * mu / (n + debt) ** 2
+            pays = self.check(self.gains(
+                lambda t, j: 1 + beta * (j - max((k for k in t if k <= j), default=-debt)), n), n, mu)
+            if beta <= 4 * mu / (n + debt) ** 2:
+                self.assertFalse(pays)
+            elif debt <= n and (n + debt) % 2 == 0:  # the best moment is a whole number of items
+                self.assertTrue(pays)
+            seen.add((debt > 0, pays))
+        self.assertEqual(len(seen), 4)
+
+    def test_debts_that_multiply(self):
+        rng = random.Random(5)
+        for _ in range(400):
+            n = rng.randint(2, 6)
+            a, b = (sorted(rng.uniform(1, 2) for _ in range(n)) for _ in range(2))
+            self.check(self.gains(lambda t, j: a[j - self.last([k for k in t if k % 2], j)]
+                                  * b[j - self.last([k for k in t if k % 2 == 0], j)], n),
+                       n, rng.uniform(0.1, 4))
+
+
 if __name__ == "__main__":
     unittest.main()

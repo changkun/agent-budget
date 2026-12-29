@@ -55,9 +55,11 @@
 （2）设每完成一项，单项成本上涨比例 $\beta$，总共做 $N$ 项。若维护最多把成本恢复到最初水平，那么 $\beta\le 4\mu/N^2$ 时，任何维护安排都不划算。这时实现成本仍然加速上涨，只是多花的总额不到两次维护的费用。
 （3）按代码指标（覆盖率、重复比例等）的阈值触发维护时，触发的疏密只取决于指标变差多快，与变差是否让成本上涨无关。债务完全不影响成本时，它照样触发。
 
+判断是否划算的条件不需要成本直线上涨，也不需要各项同样大：第 \ref{sec:weak} 节用更弱的假设重新证明它们，$\beta$ 只需是上涨速度的上界（按最大的一项计）。成本加速上涨这一点只在直线情形下成立。该节也列出不能去掉的假设。除每周可用预算（命题 \ref{p:week}）外，各命题的证明都用 Lean 4 机器检查过。
+
 模拟中，债务对成本的影响从零调到很强，期限从 1 周到 \nWeeks 周。维护的净收益随影响强度和期限由负变正，与模型一致。用同一组系数直接算出的预测，在 \nScatterClear 个方向明确的情形里有 \nScatterSame 个方向正确；这个预测模型对照模拟修正过，所以不算独立检验。
 
-模拟的系数全部是假设值。模拟只能说明这些假设会推出什么，不能说明真实代码库里 $\beta$ 有多大。本文不使用任何真实运行的数据。
+模拟的系数全部是假设值。模拟只能说明这些假设会推出什么，不能说明真实代码库里 $\beta$ 有多大。推导和模拟不使用任何真实运行的数据；第 \ref{sec:weak} 节引用两项公开测量和本仓库的一次小实验，只用来判断假设是否现实。
 \end{abstract}
 
 \renewcommand{\abstractname}{Abstract}
@@ -68,6 +70,8 @@ We give a cost model, prove a few decision rules, and check them against a stoch
 One maintenance task pays if and only if $\Delta n>\mu$, where $\Delta$ is the drop in the cost per item, $n$ the number of items until the end or the next repair of the same debt, and $\mu$ the cost of the task in items.
 If the cost per item rises by a share $\beta$ per delivered item, maintenance at most restores the initial cost, and $\beta\le 4\mu/N^2$, no maintenance schedule pays over $N$ items; the cost still grows quadratically, but the total excess is below the price of two maintenance tasks.
 A rule that triggers on thresholds of code metrics fires as often as the metrics worsen, whether or not that raises the cost, so it also fires when debt costs nothing.
+The conditions for whether maintenance pays need neither linear growth nor items of equal size: we prove them under weaker assumptions, with $\beta$ as an upper bound on the rate for the largest item, and list the assumptions that remain.
+All propositions except the one on the weekly budget are machine-checked in Lean 4.
 All simulation coefficients are assumptions; the simulation shows what they imply, not how large $\beta$ is in real codebases.
 \end{abstract}
 
@@ -257,7 +261,7 @@ $R\ge1$ 时，式 \eqref{eq:many} 右边不超过 $R\co(\beta N^2/4-\mu)\le 0$�
 
 \subsection{阈值规则}
 
-阈值规则不知道 $\beta$，它只看指标。设某个指标每完成一项上涨 $d$，超过 $\theta$ 就维护，维护后降到 $x_r$（$0\le x_r<\theta$）。那么首次维护在第 $L_1=\theta/d$ 项，之后每隔 $L_2=(\theta-x_r)/d$ 项一次。
+阈值规则不知道 $\beta$，它只看指标。设某个指标每完成一项上涨 $d$，达到 $\theta$ 就维护，维护后降到 $x_r$（$0\le x_r<\theta$）。那么首次维护在完成 $L_1=\theta/d$ 项之后，此后每隔 $L_2=(\theta-x_r)/d$ 项一次。不是整数时，实际在下一项触发，公式作近似用。
 
 \begin{prop}[阈值规则的回本点]\label{p:rule}
 设每次维护都让单项成本下降 $\Delta>0$。
@@ -293,8 +297,8 @@ $R\ge1$ 时，式 \eqref{eq:many} 右边不超过 $R\co(\beta N^2/4-\mu)\le 0$�
 
 \begin{prop}[误触发]\label{p:false}
 \begin{enumerate}[label=(\alph*)]
-  \item \textbf{噪声。} 指标是上周 $q$ 个会话的平均值，单个会话的变异系数为 $v$。代码库没有任何变化时，每周触发的概率约为 $1-\Phi(\theta\sqrt{q}/v)$，$\Phi$ 是标准正态分布函数。
-  \item \textbf{修不掉的增长。} 若指标还因维护修不了的原因每项上涨 $u>0$，而基线固定不变，则完成的项数超过 $(\theta-x_r)/u$ 之后，每次检查都会触发。
+  \item \textbf{噪声。} 指标是上周 $q$ 个会话的平均值，各会话独立、分布相同，变异系数为 $v$。代码库没有任何变化时，每周触发的概率约为 $1-\Phi(\theta\sqrt{q}/v)$，$\Phi$ 是标准正态分布函数。
+  \item \textbf{修不掉的增长。} 若指标还因维护修不了的原因每项上涨 $u>0$，而基线固定不变，则至少维护过一次、并且完成的项数超过 $(\theta-x_r)/u$ 之后，每次检查都会触发。
 \end{enumerate}
 \end{prop}
 \begin{proof}
@@ -314,7 +318,7 @@ $R\ge1$ 时，式 \eqref{eq:many} 右边不超过 $R\co(\beta N^2/4-\mu)\le 0$�
 
 所以：成本上涨不等于维护划算。没有任何维护能修的那部分上涨（例如代码单纯变长）不进入判断。对应 $\beta_i=0$ 的维护一定不划算。
 
-\subsection{债务通过失败率起作用}
+\subsection{债务通过失败率起作用}\label{sec:fail}
 
 债务也可能不让每次会话变贵，而是让验收更容易失败。设一次实现花 $I$，一次调试花 $\lambda I$；实现失败的概率是 $f_1$，每次调试失败的概率是 $f_2$，最多调试两次。则每\emph{交付}一项的期望成本是
 \begin{equation}\label{eq:fail}
@@ -608,7 +612,112 @@ $s$ & 倍数 & 间隔（项） & 闭式解 & 模拟 & 52 周次数 & 模拟 & �
   \item 同一组阈值不可能适合所有代码库：合适的间隔取决于 $\beta$，而代码指标的阈值不看 $\beta$。
 \end{itemize}
 
-\section{假设不成立时}
+\section{放宽假设}\label{sec:weak}
+
+\subsection{四条假设有多现实}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}lYl@{}}
+\toprule
+假设 & 现实吗 & 处理 \\
+\midrule
+\ref{a:same}（各项同质） & 不现实。真实需求大小不一，后面的需求往往更大。SlopCodeBench 中单步成本从第一段到最后一段约涨到 2.9 倍 \cite{slop}，其中混有“需求变大”和“代码变差”两种原因。 & 去掉 \\
+\ref{a:linear}（线性累积） & 没有证据支持直线这个形状，也没有证据支持别的形状。 & 去掉 \\
+\ref{a:drop}（维护的作用） & 方向部分成立，大小和持续时间未知。在 6 对功能相同的仓库上，较干净的一侧少用约 7\%--8\% 的 token，通过率不变 \cite{sonar}；这是一个模型、一家静态分析厂商的结果，没有测维护之后能保持多久。本仓库的小实验里，两个较强的模型接手另一个模型写的代码时，不维护的版本反而便宜约 11\%；接手自己写的代码时（只测了其中一个）看不出方向。该实验只测了维护后的下一项，维护中混有补测试，每组只有 3 份代码。 & 减弱 \\
+\ref{a:budget}（预算可加） & 现实，按用量计费就是这样。 & 保留 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+表中的测量只用来判断假设，不进入任何计算。两篇文献的数字取自检索到的摘要和二手介绍，没有核对原文。若 $\Delta=0.07$、$\mu=2$，式 \eqref{eq:one} 要求维护之后还要做约 29 项才回本。
+
+\subsection{更弱的假设}
+
+设一共做 $N$ 项，从 0 编号。维护安排 $T$ 是一组维护，$k\in T$ 表示完成 $k$ 项之后、做第 $k$ 项之前维护一次；同一时刻做几种维护时，每次单独编号。$c_T(j)$ 是按 $T$ 维护时第 $j$ 项的期望成本，$m_k$ 是第 $k$ 次维护的花费。\emph{对 $c_T(j)$ 不作任何规定}：各项可以大小不一，成本可以按任何形状上涨、停住或下降，维护可以让一些项变便宜、让另一些项变贵。记
+\[
+  g(T)=\sum_{j}\bigl[c_\varnothing(j)-c_T(j)\bigr]
+\]
+为安排 $T$ 在各项上省下的总额，还没有扣除维护花费。
+
+\begin{prop}[一次维护，不加假设]\label{p:weakone}
+只做第 $k$ 次维护是划算的，当且仅当 $g(\{k\})>m_k$。
+\end{prop}
+\begin{proof}
+两种做法的花费之差就是 $g(\{k\})-m_k$。
+\end{proof}
+
+这就是式 \eqref{eq:one}，只是 $\Delta n$ 换成了后面各项节省之和。要判断多次维护，需要一条假设。
+
+\begin{assume}[没有协同]\label{a:nosyn}
+几次维护合起来省下的，不超过每次单独做省下的之和：$g(T)\le\sum_{k\in T}g(\{k\})$。
+\end{assume}
+
+\begin{prop}[多次维护]\label{p:weakmany}
+在假设 \ref{a:nosyn} 下，安排 $T$ 的净节省不超过 $\sum_{k\in T}\bigl[g(\{k\})-m_k\bigr]$。所以，存在划算的安排，当且仅当存在划算的一次维护。
+\end{prop}
+\begin{proof}
+净节省是 $g(T)-\sum_{k\in T}m_k$，代入假设得到上界。若每次单独维护都不划算，上界中每一项都不大于 0。反过来，一次维护本身就是一个安排。
+\end{proof}
+
+假设 \ref{a:nosyn} 不规定成本上涨的形状，也不规定每次维护省多少。下面三种情形都满足它：
+
+\begin{enumerate}[label=(\roman*)]
+  \item 完全修复：第 $j$ 项的成本只取决于最近一次维护的位置，形状任意，且维护后不比从不维护更贵。
+  \item 部分修复：第 $k$ 次维护让之后每一项都便宜 $\delta_k$，$\delta_k$ 不受其他维护影响；不维护时的成本任意。
+  \item 几种债务的影响相乘，每种债务各自完全修复，如 (i)。更一般地，每种维护只作用于自己的因子、不会让它变大，并且对每一项，每个因子单独看都没有协同。
+\end{enumerate}
+
+它也可能不成立。设成本由两种债务中较重的一种决定，只修一种没有用，两种都修才变便宜；或者没有测试就不能整理代码。这时逐次检查会漏掉划算的组合。假设 \ref{a:drop} 允许后一种情形：推论 \ref{c:never} 在那里仍然成立，但不能只逐次检查。
+
+\begin{prop}[$\beta$ 只需是上界，可以接手旧代码]\label{p:weakbeta}
+设开始时代码库已有相当于 $D\ge0$ 项的债务，第 (i) 种情形成立，去掉 $D+k$ 项的债务最多让后面每一项便宜 $\beta(D+k)\co$，每次维护至少花 $\mu\co$。若
+\begin{equation}\label{eq:inherit}
+  \beta\le\frac{4\mu}{(N+D)^2},
+\end{equation}
+则任何安排都不划算。维护修得不完全时，结论同样成立。反过来，若 $N=2M$，在正中间完全修复让后面每一项至少便宜 $\beta M\co$，花费不超过 $\mu\co$，则 $\beta>4\mu/N^2$ 时它划算。
+\end{prop}
+\begin{proof}
+$g(\{k\})\le(N-k)\,\beta(D+k)\co\le\beta(N+D)^2\co/4\le\mu\co\le m_k$，再用命题 \ref{p:weakmany}。修得不完全时，每一项的成本只会更高。反方向：$g(\{M\})\ge M\cdot\beta M\co=\beta N^2\co/4>\mu\co$。
+\end{proof}
+
+这里 $\co$ 是一个固定的参考金额。各项大小不同、债务按比例放大成本时，$\beta$ 要按最大的一项取。$D=0$ 时就是推论 \ref{c:never}，但不需要直线上涨、各项同样大或固定的维护费用。$D>0$ 时这个界更小：接手的旧代码库债务越多，越不能事先排除维护。
+
+\begin{prop}[任意形状：比较前后两半]\label{p:half}
+设从干净的代码库开始，各项大小相同，每次维护都完全修复、花费 $\mu\co$。距上次修复 $a$ 项时，下一项比干净代码库上多花 $h(a)$，$h$ 不下降，形状任意。做 $N=2M$ 项时，存在划算的安排，当且仅当
+\begin{equation}\label{eq:half}
+  \sum_{j=M}^{2M-1}h(j)-\sum_{j=0}^{M-1}h(j)>\mu\co ,
+\end{equation}
+即不维护时，后一半比前一半多花的钱超过一次维护的费用。
+\end{prop}
+\begin{proof}
+在第 $k$ 项前修复，省下 $\sum_{j<2M}h(j)-\sum_{j<k}h(j)-\sum_{j<2M-k}h(j)$。$h$ 不下降时，把 $k$ 从 $M$ 移开 $d$ 项，后两个和的总数不会变小，所以 $k=M$ 时省得最多，恰为式 \eqref{eq:half} 左边。再用情形 (i) 和命题 \ref{p:weakmany}。
+\end{proof}
+
+$h(a)=\beta a\co$ 时，左边是 $\beta N^2\co/4$，与推论 \ref{c:never} 一致。需求本身越来越大时不能直接用式 \eqref{eq:half}：后一半更贵可能只是因为需求更大。
+
+\begin{prop}[阈值规则]\label{p:weakrule}
+设每次维护让之后每一项都便宜 $\Delta\co$，花费 $\mu\co$，不维护时各项成本任意。那么命题 \ref{p:rule} 的净节省公式和回本点不变。若每次至少便宜 $\Delta\co$、至多花 $\mu\co$，净节省不低于该公式给出的值。
+\end{prop}
+\begin{proof}
+完成 $k$ 项之后的一次维护净省 $\Delta\co(N-k)-\mu\co$，与不维护时的成本无关。把 $k=L_1,L_1+L_2,\dots$ 各次相加，即得原公式。
+\end{proof}
+
+\subsection{仍然需要的假设}
+
+\begin{itemize}
+  \item \textbf{没有协同}（假设 \ref{a:nosyn}），并且一次维护的花费不受其他维护影响。多种维护互相依赖，或合在一次会话里做更便宜时，要把它们作为一个组合来测。
+  \item \textbf{安排是事先固定的。} 命题 \ref{p:weakmany} 比较固定安排的期望成本。债务的增长有随机性、看到指标才决定维护时，固定安排都不划算，不等于看情况维护也不划算。若命题 \ref{p:weakbeta} 的条件在每一种随机结果下都成立，它也排除看情况维护的规则。
+  \item \textbf{命题 \ref{p:weakrule} 假设下降一直保持。} 命题 \ref{p:weakone} 不需要这一点，但好处能持续多久必须测出来，不能只测维护后的第一项。
+  \item \textbf{预算是一整笔。} 按周发放、余额作废时，更省钱不保证交付更多，见第 \ref{sec:week} 节。
+  \item \textbf{比较的是期望成本}，不是期望交付量。
+  \item \textbf{两种做法做同样的需求，收益只算交付项数。}
+\end{itemize}
+
+实际后果是：不需要估计 $\beta$，也不需要知道上涨的形状。从同一份代码分成两支，都做到预算能完成的项数，两支总花费之差就是命题 \ref{p:weakone} 需要的量的一次测量。单次结果的噪声可能比要测的差别还大，需要重复多次取平均。
+
+\subsection{偏离的方向}
+
+如果仍用第 \ref{sec:props} 节的简单公式，偏离假设会让结果偏向哪一边：
 
 \begin{center}\small
 \begin{tabularx}{\linewidth}{@{}YlY@{}}
@@ -622,7 +731,9 @@ $s$ & 倍数 & 间隔（项） & 闭式解 & 模拟 & 52 周次数 & 模拟 & �
 维护能把成本降到最初水平以下（例如知识提炼） & 变大 & 推论 \ref{c:never} 不再适用 \\
 维护让以后的债务累积变慢，$\beta$ 降到 $\beta'$ & 变大 & 多省 $\co(\beta-\beta')\,n(n-1)/2$ \\
 后面的需求本身更大 & 变大 & 若债务按比例放大成本，$n$ 换成按大小加权的项数 \\
-债务越过某个临界点后成本突然上升 & 变大 & 本模型不含临界点，会低估风险 \\
+接手的代码库一开始就有债务 & 变大 & 命题 \ref{p:weakbeta}，$N$ 换成 $N+D$ \\
+单项成本涨到一定程度就停住，或维护的好处会消退 & 变小 & $\Delta$ 不能乘以全部剩余项数 \\
+债务越过某个临界点后成本突然上升 & 不定 & 越过之前测 $\Delta$ 会低估收益；越过之后测会高估，好处只到再次越过为止。命题 \ref{p:half} 包含两种情形 \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -631,9 +742,9 @@ $s$ & 倍数 & 间隔（项） & 闭式解 & 模拟 & 52 周次数 & 模拟 & �
 
 \section{对真实系统意味着什么}
 
-\paragraph{要测的只有两个量。} 判断一次维护是否划算，需要 $\Delta$、$\mu$ 和 $n$。前两个要测；$n$ 是到项目结束或下一次同类维护之前的项数，由计划决定。覆盖率、重复比例这类指标不能代替 $\Delta$：它们会触发维护，但不说明成本是否真的受影响。
+\paragraph{要测的只有两个量。} 判断一次维护是否划算，需要 $\Delta$、$\mu$ 和 $n$。前两个要测；$n$ 是到项目结束或下一次同类维护之前的项数，由计划决定。若维护的好处会消退，或各项大小不同，就直接测后面各项节省之和（命题 \ref{p:weakone}），不用 $\Delta n$。覆盖率、重复比例这类指标不能代替 $\Delta$：它们会触发维护，但不说明成本是否真的受影响。
 
-\paragraph{怎样测。} 从同一份代码分成两支，一支直接继续，一支先维护再继续，两支做同样的后续需求。设不维护那支的后续成本是维护那支的 $1+\pi$ 倍，维护那支平均每项花 $\bar c$，则每项省 $\pi\bar c$，回本条件是 $\pi n>m/\bar c$，$m$ 是维护花费。这就是式 \eqref{eq:one}，只是换了单位。两支做的是同样的需求，所以后面的需求本身更大也不会造成偏差。只看单项成本随时间的趋势则会偏差：需求变大会被当成债务。
+\paragraph{怎样测。} 从同一份代码分成两支，一支直接继续，一支先维护再继续，两支做同样的后续需求。设不维护那支的后续成本是维护那支的 $1+\pi$ 倍，维护那支平均每项花 $\bar c$，则每项省 $\pi\bar c$，回本条件是 $\pi n>m/\bar c$，$m$ 是维护花费。这就是式 \eqref{eq:one}，只是换了单位。这里的 $\pi$ 应按剩余的全部需求计算，而不是只看维护后的第一项。两支做的是同样的需求，所以后面的需求本身更大也不会造成偏差。只看单项成本随时间的趋势则会偏差：需求变大会被当成债务。
 
 \paragraph{模型能力从哪里进来。} 写代码的模型决定债务累积多快。接手的模型决定 $\co$，以及债务让成本上涨多少。做维护的模型决定维护花多少钱、修掉多少债务。$\mu$ 和 $\Delta$ 由它们共同决定。
 
@@ -642,17 +753,19 @@ $s$ & 倍数 & 间隔（项） & 闭式解 & 模拟 & 52 周次数 & 模拟 & �
 \section{局限}\label{sec:limits}
 
 \begin{itemize}
-  \item \textbf{系数和函数形式都是假设。} 模拟检查的是推导和近似，不是“债务会让成本上涨”这个前提。
+  \item \textbf{系数和函数形式都是假设。} 第 \ref{sec:weak} 节去掉了函数形式的限制，但没有给出任何系数的真实大小。模拟和机器证明检查的是推导，不是“债务会让成本上涨”这个前提。
   \item \textbf{均值模型看过模拟结果后改过。} 初版缺三条规则：噪声触发、单项花费到上限后不再调试、剩余预算不足时跳过维护。对照模拟后补上。闭式解的公式没有因此改动，但它用到的半周延迟（1.5 项）是手工设定的，对数值影响较大。
   \item \textbf{收益只算交付项数。} 安全、可读性、人工接手的成本都没有计入。
   \item \textbf{均值推导。} 第 \ref{sec:props} 节比较的是期望成本，不是期望交付量。两者在噪声大、期限短时可能略有差别。
-  \item \textbf{没有真实数据。} 真实运行的结果见仓库的 \texttt{REPORT.md} 和 \texttt{REPORT-capability.md}，本文没有引用，也没有与模拟合并。
+  \item \textbf{没有真实数据。} 推导和模拟没有使用真实运行的结果。第 \ref{sec:weak} 节的表引用了本仓库上一次实验（\texttt{REPORT-capability.md}）的一个结果，只用来判断假设，没有与模拟合并。
 \end{itemize}
 
 \begin{thebibliography}{9}\small
 \bibitem{cunningham} W. Cunningham. The WyCash portfolio management system. \emph{Addendum to the Proceedings of OOPSLA '92}, 29--30, 1992.（“技术债”一词的出处）
 \bibitem{harris} F. W. Harris. How many parts to make at once. \emph{Factory, The Magazine of Management}, 10(2):135--136, 152, 1913.
 \bibitem{barlow} R. Barlow, L. Hunter. Optimum preventive maintenance policies. \emph{Operations Research}, 8(1):90--100, 1960.
+\bibitem{sonar} P. Trivedi, O. Schmitt. Does code cleanliness affect coding agents? A controlled minimal-pair study. arXiv:2605.20049, 2026.
+\bibitem{slop} G. Orlanski et al. SlopCodeBench: benchmarking how coding agents degrade over long-horizon iterative tasks. arXiv:2603.24755, 2026.
 \bibitem{ross} S. M. Ross. \emph{Stochastic Processes}, 2nd ed. Wiley, 1996.
 \end{thebibliography}
 
@@ -695,6 +808,35 @@ $s$ & 倍数 & 间隔（项） & 闭式解 & 模拟 & 52 周次数 & 模拟 & �
 
 维护的输入和输出以 token 计；除安全更新外，输入随代码行数的平方根增长。价格按每百万 token：输入 2、缓存写入 4、缓存读取 0.10、输出 10 美元；输入中 85\% 为缓存读取，14\% 为缓存写入。在干净的代码库上，一项平均花费 \nCleanCost 美元（变异系数 \nCleanCv），\nCleanDone\% 最终通过，每交付一项 \nCostPerDelivered 美元。
 
+\section{机器检查的证明}\label{app:lean}
+
+证明写在 \texttt{paper/lean/}，使用 Lean 4 和数学库 Mathlib。命题 \ref{p:one}--\ref{p:rule}、\ref{p:channel} 和推论 \ref{c:never} 从第 \ref{sec:model} 节的逐项定义出发：一串步骤，每步是做一项或维护一次，公式由这个定义推出，不是直接写成假设。第 \ref{sec:weak} 节从更一般的 $c_T(j)$ 出发。命题 \ref{p:false} 和第 \ref{sec:fail} 节各有自己的定义。编译通过即表示证明成立，编译时还会检查没有使用未证明的命题。完整的对应表见 \texttt{paper/lean/README.md}。
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}p{0.23\linewidth}Yl@{}}
+\toprule
+本文 & 主要的 Lean 定理 & 文件 \\
+\midrule
+命题 \ref{p:dual} & \texttt{delivers\_ge}, \texttt{delivers\_le} & \texttt{Maintenance} \\
+命题 \ref{p:one} & \texttt{once\_saving}, \texttt{once\_pays\_iff} & \\
+命题 \ref{p:many}、推论 \ref{c:never} & \texttt{saving\_le}, \texttt{never\_pays}, \texttt{pays\_above} & \\
+命题 \ref{p:shape} & \texttt{delivered\_double}, \texttt{periodic\_cost}, \texttt{excess\_lt\_two\_tasks} & \texttt{Growth} \\
+命题 \ref{p:rule} & \texttt{rule\_pays\_iff}, \texttt{stays\_ahead}, \texttt{NB\_bounds} & \texttt{Threshold} \\
+命题 \ref{p:false} (a) & \texttt{false\_trigger} & \texttt{FalseTrigger} \\
+命题 \ref{p:false} (b) & \texttt{always\_fires} & \texttt{Threshold} \\
+命题 \ref{p:channel} & \texttt{saving\_split} & \texttt{Channels} \\
+式 \eqref{eq:fail}、\eqref{eq:beta} & \texttt{perDelivered\_eq}, \texttt{hasDerivAt\_log\_perDelivered} & \texttt{Failure} \\
+命题 \ref{p:weakone}、\ref{p:weakmany} & \texttt{one\_task\_iff}, \texttt{some\_schedule\_pays\_iff} & \texttt{Weak} \\
+没有协同的三种情形、反例 & \texttt{noSynergy\_full}, \texttt{noSynergy\_lasting}, \texttt{noSynergy\_kinds}, \texttt{noSynergy\_prod}, \texttt{synergy\_example} & \\
+命题 \ref{p:weakbeta} & \texttt{never\_pays\_of\_rate\_le}, \texttt{never\_pays\_partial}, \texttt{never\_pays\_adaptive}, \texttt{pays\_of\_rate\_ge} & \\
+命题 \ref{p:half} & \texttt{half\_test}, \texttt{some\_schedule\_pays\_iff\_half} & \\
+命题 \ref{p:weakrule} & \texttt{rule\_saving\_any\_growth}, \texttt{lasting\_saving\_ge} & \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+命题 \ref{p:false}(a) 证明的是极限：$\theta\sqrt q/v$ 固定、会话数 $q$ 增大时，触发概率趋于 $1-\Phi(\theta\sqrt q/v)$，各会话独立同分布，分布形状不限，只要求方差有限。没有形式化的有两处：命题 \ref{p:week}，因为 Mathlib 还没有更新过程的极限定理；平均后的回本点 $\bar N_B$，它本身是近似。
+
 \section{复现}
 
 在仓库根目录运行，不调用任何模型，没有费用：
@@ -702,7 +844,8 @@ $s$ & 倍数 & 间隔（项） & 闭式解 & 模拟 & 52 周次数 & 模拟 & �
 \begin{quote}\small\ttfamily
 python3 -m paper.simulate \qquad\textrm{重新生成 \texttt{paper/data/} 和 \texttt{numbers.tex}，约 1 分钟}\\
 python3 -m unittest tests.test\_paper \qquad\textrm{用逐项求和核对各命题}\\
-cd paper \&\& latexmk -xelatex -outdir=build main.tex
+cd paper \&\& latexmk -xelatex -outdir=build main.tex\\
+cd paper/lean \&\& lake exe cache get \&\& lake build \qquad\textrm{检查 Lean 证明}
 \end{quote}
 
 正文中的模拟数字都由脚本写入 \texttt{numbers.tex}，不是手工填写。本文的模拟使用大样本校准的预算和 \nReps 次重复，所以数值与 \texttt{REPORT.md} 中 3 次重复的模拟略有不同。

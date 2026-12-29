@@ -1,13 +1,15 @@
 # Paper: modeling and simulation
 
 `modeling-and-simulation.pdf` (Chinese, English abstract): the cost model, its proofs, and a
-simulation that checks them. It uses no measured data, and building it calls no model.
+simulation that checks them. The derivations and the simulation use no measured data; one table cites
+measurements to judge the assumptions. Building it calls no model.
 
 | File | Content |
 |---|---|
 | `main.tex` | text and figures |
 | `model.py` | closed forms and the mean-value model |
 | `simulate.py` | runs the simulator in `harness/` and writes `data/` and `numbers.tex` |
+| `lean/` | machine-checked proofs of the propositions, see [lean/README.md](lean/README.md) |
 | `data/results.csv` | net gain by effect strength, maintenance set, threshold scale and week |
 
 ```
