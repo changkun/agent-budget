@@ -61,17 +61,19 @@ each state, before and after maintenance; 828 sessions, 140.60 USD at API list p
 
 - All models passed all 600 probe tasks and all 174 production items on the first try, so an
   eval's success rate carries no information at this scale; only cost differs.
-- With one model writing, maintaining and taking over the code, no model's cost premium on
-  unmaintained code is clearly above zero, and one maintenance costs 4.6-10.4 items of
-  implementation. A single maintenance would pay off only with roughly 90-110 or more items
-  left; each series here had 29.
-- On the same Sonnet-written code, the premium falls with capability: Haiku +5.0%,
-  Sonnet +5.7% (both intervals include 0), Opus -11.4%, Fable -11.5%. The strongest models
-  cost more on maintained code because they follow its test conventions and write more tests.
-- Who wrote the code mattered more than who took it over: for Sonnet, code written by Haiku
-  or Opus (largest files about 277 and 240 lines) carried +10.9% and +12.5%, against +5.7%
-  for its own code.
-- Capability rank alone did not predict whether a model's output needs maintenance.
+- With one model writing, maintaining and taking over the code (Haiku, Sonnet, Opus), every
+  90% interval of the cost premium on unmaintained code includes 0, and one maintenance costs
+  4.6-10.4 items of implementation. At the upper end of the intervals, and if the premium
+  stays constant, a maintenance pays for itself after about 30 (Opus), 34 (Haiku) or 63
+  (Sonnet) further items; each series here had 29 items in total.
+- On the same Sonnet-written code (29 items), the premium is +6.1% for Haiku and +5.7% for
+  Sonnet (both intervals include 0), and -11.3% for Opus and for Fable (both intervals below
+  0): these two spend more on the maintained code. The cause was not tested separately.
+- For Sonnet as consumer, code written by Haiku carries +11.1% (interval includes 0), by Opus
+  +12.6% (interval above 0), by Sonnet itself +5.7% (interval includes 0). Three code copies
+  per group are too few to tell these apart.
+- The data do not support using capability rank to predict whether a model's output needs
+  maintenance.
 
 ![Premium on Sonnet's code at k = 29 by consumer model](docs/img/capability/premium-k29.en.svg)
 

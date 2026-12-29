@@ -47,8 +47,8 @@ def _n(x: float | None) -> str:
     return "∞" if math.isinf(x) else f"{x:.0f}"
 
 
-def _nstar(e: dict) -> str:
-    return f"{_n(e['nstar'])} [{_n(e['nstar_lo'])}, {_n(e['nstar_hi'])}]"
+def _payback(e: dict) -> str:
+    return f"{_n(e['payback'])} [{_n(e['payback_lo'])}, {_n(e['payback_hi'])}]"
 
 
 def _usd(x: float | None, digits: int = 3) -> str:
@@ -99,31 +99,31 @@ def tables(summary: dict) -> dict[str, str]:
           _usd(e["cts_m"]), f"{_frac(e['first_pass_r'])} / {_frac(e['first_pass_m'])}"]
          for e in _sorted(summary["E1_consumer_fixed_maintainer"])])
     t["e2"] = _table(
-        ["模型", "k", "溢价 π [90% 区间]", "β（%/项）", "m（美元）", "m/c₀", "N* [90% 区间]"],
+        ["模型", "k", "溢价 π [90% 区间]", "β（%/项）", "m（美元）", "m/c₀", "还需再做的项数 [90% 区间]"],
         [[LABEL[e["consumer"]], str(e["k"]), _ci_pct(e, "pi"), _beta(e), _usd(e["m"]),
-          _usd(e["m_over_c0"], 2), _nstar(e)]
+          _usd(e["m_over_c0"], 2), _payback(e)]
          for e in _sorted(summary["E1_consumer_fixed_maintainer"] + summary["E2_consumer_self_maintained"])
          if e["maintainer"] == e["consumer"]])
     growth = {g["producer"] + str(g["k"]): g for g in summary["E3_debt_growth"]}
     t["e3"] = _table(
         ["生产模型", "k", "通过项数", "行数", "最大文件", "覆盖率", "重复比例",
-         "Sonnet 接手的溢价 π [90% 区间]"],
+         "Sonnet 接手的溢价 π [90% 区间]", "还需再做的项数 [90% 区间]"],
         [[LABEL[g["producer"]], str(g["k"]), f"{g['n_accepted']:.1f}", f"{g['loc']:.0f}",
           f"{g['max_file_lines']:.0f}", f"{g['coverage'] * 100:.1f}%", f"{g['dup_ratio'] * 100:.2f}%",
-          _e3(summary, g)]
+          *_e3(summary, g)]
          for g in sorted(summary["E3_debt_growth"], key=lambda g: (ORDER.index(g["producer"]), g["k"]))])
     t["e4"] = _table(
         ["模型（写、维护、接手同一个）", "k", "溢价 π [90% 区间]", "β（%/项）[90% 区间]", "m/c₀",
-         "N* [90% 区间]"],
+         "还需再做的项数 [90% 区间]"],
         [[LABEL[e["consumer"]], str(e["k"]), _ci_pct(e, "pi"), _beta(e), _usd(e["m_over_c0"], 2),
-          _nstar(e)] for e in _sorted(summary["E4_diagonal"])])
+          _payback(e)] for e in _sorted(summary["E4_diagonal"])])
     mat = defaultdict(dict)
     for e in summary["E5_matrix_sonnet_maintainer"]:
         mat[e["producer"]][e["consumer"]] = e
     prods = [p for p in ORDER if p in mat]
     cons = [c for c in ORDER if any(c in mat[p] for p in prods)]
     t["e5"] = _table(["生产 \\ 接手"] + [LABEL[c] for c in cons],
-                     [[LABEL[p]] + [_pct(mat[p][c]["pi"]) if c in mat[p] else "–" for c in cons]
+                     [[LABEL[p]] + [_ci_pct(mat[p][c], "pi") if c in mat[p] else "–" for c in cons]
                       for p in prods])
     t["maint"] = _table(
         ["维护模型", "代码来自", "k", "维护任务", "运行 / 保留的会话", "平均每次维护（美元）"],
@@ -208,12 +208,12 @@ def _frac(x: float | None) -> str:
     return "–" if x is None else f"{x * 100:.0f}%"
 
 
-def _e3(summary: dict, g: dict) -> str:
+def _e3(summary: dict, g: dict) -> tuple[str, str]:
     for e in summary["E3_producer_fixed_consumer"] + summary["E1_consumer_fixed_maintainer"]:
         if (e["producer"] == g["producer"] and e["k"] == g["k"] and e["consumer"] == "sonnet55"
                 and e["maintainer"] == "sonnet55"):
-            return _ci_pct(e, "pi")
-    return "–"
+            return _ci_pct(e, "pi"), _payback(e)
+    return "–", "–"
 
 
 def states_table() -> str:

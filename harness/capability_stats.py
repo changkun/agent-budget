@@ -9,31 +9,39 @@ Premium of consumer C on producer P's debt at k items, against maintainer X:
 
     pi = CTS(C on R) / CTS(C on M_X) - 1,   beta = pi / k
 
-Intervals: 90% percentile bootstrap over (rep, probe) pairs; a pair contributes its R job
-and its M job together. Maintenance cost m: mean over the maintenance jobs of that cell,
-resampled by rep in the same bootstrap.
+The independent unit is the code copy (rep): the six probes on one copy share its code and its
+maintenance run. Each copy gives one pi from its six probe pairs. The estimate is the mean over
+copies and the interval is a 90% t interval over copies (3 copies, 2 degrees of freedom).
+
+Payback: n = (m / c0) / pi is the number of further items after which one maintenance has paid
+for itself, if pi stays constant. m is the mean maintenance cost of the cell, c0 the cost to
+success on M_X. Its interval is converted from the interval of pi; it is infinite where pi <= 0.
 """
 from __future__ import annotations
 
 import json
 import math
-import random
 from collections import defaultdict
-from statistics import fmean
+from statistics import fmean, stdev
 
 from .capability import DATA, parse_state, settings
 from .logs import read_csv
 
-BOOT = 2000
-SEED = 11
-QLO, QHI = 0.05, 0.95
+T90 = {1: 6.314, 2: 2.920, 3: 2.353, 4: 2.132}  # two-sided 90% t quantiles by degrees of freedom
 
 
-def _q(xs: list[float], q: float) -> float:
-    xs = sorted(xs)
-    if not xs:
-        return math.nan
-    return xs[min(len(xs) - 1, max(0, int(q * len(xs))))]
+def t_interval(xs: list[float]) -> tuple[float, float, float]:
+    """Mean and 90% t interval; the interval is undefined for fewer than two values."""
+    mean = fmean(xs)
+    if len(xs) < 2:
+        return mean, math.nan, math.nan
+    half = T90[len(xs) - 1] * stdev(xs) / math.sqrt(len(xs))
+    return mean, mean - half, mean + half
+
+
+def payback(m_over_c0: float, pi: float) -> float:
+    """Further items needed for one maintenance to pay for itself at a constant premium."""
+    return m_over_c0 / pi if pi > 0 else math.inf
 
 
 def load() -> dict:
@@ -91,58 +99,39 @@ def _probe_index(probes: dict) -> dict:
 
 
 def premium(d: dict, consumer: str, producer: str, k: int, maintainer: str) -> dict | None:
-    """Premium of `consumer` on `producer`'s R states against M_<maintainer>, pooled over reps."""
+    """Premium of `consumer` on `producer`'s R states against M_<maintainer>, over code copies."""
     idx = _probe_index(d["probes"])
-    pairs = []
+    copies: dict[int, list[tuple]] = {}
+    maint_costs = []
     for rep in settings()["reps"]:
         r_state = f"{producer}-r{rep}-k{k}-R"
         m_state = f"{producer}-r{rep}-k{k}-M{maintainer}"
-        for p in settings()["probes"]:
-            a, b = idx.get((consumer, r_state, p)), idx.get((consumer, m_state, p))
-            if a and b:
-                pairs.append((rep, a, b))
-    if not pairs:
+        pairs = [(a, b) for p in settings()["probes"]
+                 if (a := idx.get((consumer, r_state, p))) and (b := idx.get((consumer, m_state, p)))]
+        if pairs:
+            copies[rep] = pairs
+        if row := d["states"].get(m_state):  # 0 when no maintenance agent fired
+            maint_costs.append(float(row["maint_cost_usd"] or 0.0))
+    if not copies:
         return None
-    # maintenance cost per rep from states.csv (0 when no maintenance agent fired)
-    mjobs = defaultdict(list)
-    for rep in settings()["reps"]:
-        row = d["states"].get(f"{producer}-r{rep}-k{k}-M{maintainer}")
-        if row:
-            mjobs[rep].append(float(row["maint_cost_usd"] or 0.0))
-    reps = sorted({p[0] for p in pairs})
-
-    def stats(sample, mreps):
-        r_cts = _cts([a for _, a, _ in sample])
-        m_cts = _cts([b for _, _, b in sample])
-        pi = r_cts / m_cts - 1 if math.isfinite(r_cts) and math.isfinite(m_cts) else math.nan
-        m = fmean(c for rep in mreps for c in mjobs.get(rep, [])) if any(
-            mjobs.get(rep) for rep in mreps) else math.nan
-        mc = m / m_cts if math.isfinite(m_cts) and m == m else math.nan
-        beta = pi / k
-        nstar = math.sqrt(4 * mc / beta) if beta > 0 and mc == mc else math.inf
-        return pi, beta, mc, nstar, r_cts, m_cts, m
-
-    point = stats(pairs, reps)
-    rng = random.Random(f"{SEED}:{consumer}:{producer}:{k}:{maintainer}")
-    boots = []
-    for _ in range(BOOT):
-        sample = [pairs[rng.randrange(len(pairs))] for _ in pairs]
-        mreps = [reps[rng.randrange(len(reps))] for _ in reps]
-        boots.append(stats(sample, mreps))
-    col = lambda i: [b[i] for b in boots if b[i] == b[i]]  # noqa: E731 - drop NaN
-    pis, betas, ncol = col(0), col(1), [b[3] for b in boots]
+    per_copy = [_cts([a for a, _ in ps]) / _cts([b for _, b in ps]) - 1 for ps in copies.values()]
+    pi, lo, hi = t_interval(per_copy)
+    pairs = [p for ps in copies.values() for p in ps]
+    r_jobs, m_jobs = [a for a, _ in pairs], [b for _, b in pairs]
+    m, m_cts = fmean(maint_costs), _cts(m_jobs)
+    mc = m / m_cts
     return {
         "consumer": consumer, "producer": producer, "k": k, "maintainer": maintainer,
-        "pairs": len(pairs), "reps": len(reps),
-        "pi": point[0], "pi_lo": _q(pis, QLO), "pi_hi": _q(pis, QHI),
-        "beta": point[1], "beta_lo": _q(betas, QLO), "beta_hi": _q(betas, QHI),
-        "m_over_c0": point[2], "nstar": point[3],
-        "nstar_lo": _q(ncol, QLO), "nstar_hi": _q(ncol, QHI),
-        "cts_r": point[4], "cts_m": point[5], "m": point[6],
-        "success_r": fmean(a["success"] for _, a, _ in pairs),
-        "success_m": fmean(b["success"] for _, _, b in pairs),
-        "first_pass_r": fmean(bool(a["first_pass"]) for _, a, _ in pairs),
-        "first_pass_m": fmean(bool(b["first_pass"]) for _, _, b in pairs),
+        "pairs": len(pairs), "reps": len(copies), "pi_by_copy": per_copy,
+        "pi": pi, "pi_lo": lo, "pi_hi": hi,
+        "beta": pi / k, "beta_lo": lo / k, "beta_hi": hi / k,
+        "m_over_c0": mc, "payback": payback(mc, pi),
+        "payback_lo": payback(mc, hi), "payback_hi": payback(mc, lo),
+        "cts_r": _cts(r_jobs), "cts_m": m_cts, "m": m,
+        "success_r": fmean(a["success"] for a in r_jobs),
+        "success_m": fmean(b["success"] for b in m_jobs),
+        "first_pass_r": fmean(bool(a["first_pass"]) for a in r_jobs),
+        "first_pass_m": fmean(bool(b["first_pass"]) for b in m_jobs),
     }
 
 
