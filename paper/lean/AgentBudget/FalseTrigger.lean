@@ -1,7 +1,7 @@
 import Mathlib.Probability.CentralLimitTheorem
 
 /-!
-# False triggers (section 3.5, Proposition 6 (a))
+# False triggers (section 4)
 
 The metric is the mean of `q` sessions, compared with its true value `m`. Nothing has changed in
 the codebase: the sessions are independent and identically distributed with coefficient of

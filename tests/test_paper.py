@@ -22,23 +22,21 @@ def total(n, beta, mu, repairs, drop=None):
     return cost
 
 
-class Propositions(unittest.TestCase):
+class Formulas(unittest.TestCase):
+    """Sections 4 and 5: the threshold rule and the straight-line example."""
+
     def test_one_task_saves_drop_times_remaining(self):
         for k, n, beta, drop in itertools.product((3, 10), (1, 7, 20), (0.01, 0.05), (0.02, 0.1)):
             saved = total(k + n, beta, 0, ()) - total(k + n, beta, 0, (k,), drop)
             self.assertAlmostEqual(saved, drop * n)
 
-    def test_segments_and_upper_bound(self):
+    def test_segments(self):
         rng = random.Random(1)
         for _ in range(300):
             n, beta, mu = rng.randint(4, 60), rng.uniform(0, 0.1), rng.uniform(0.1, 5)
-            r = rng.randint(1, min(5, n - 1))
-            cuts = sorted(rng.sample(range(1, n), r))
+            cuts = sorted(rng.sample(range(1, n), rng.randint(1, min(5, n - 1))))
             lengths = [b - a for a, b in zip([0, *cuts], [*cuts, n])]
-            full = total(n, beta, mu, cuts)
-            self.assertAlmostEqual(full, M.cost_segments(lengths, beta, mu))
-            net = total(n, beta, 0, ()) - full
-            self.assertLessEqual(net, r * (beta * n * n / (2 * (r + 1)) - mu) + 1e-9)
+            self.assertAlmostEqual(total(n, beta, mu, cuts), M.cost_segments(lengths, beta, mu))
 
     def test_no_schedule_pays_below_the_bound_and_one_does_above(self):
         for n, mu in ((8, 1.0), (12, 2.0)):
@@ -139,8 +137,8 @@ class Propositions(unittest.TestCase):
         self.assertEqual(out["tasks"], 0)
 
 
-class WeakerAssumptions(unittest.TestCase):
-    """Section 6: every schedule of up to six items, on random costs."""
+class Rules(unittest.TestCase):
+    """Sections 2 to 4: every schedule of up to six items, on random costs."""
 
     @staticmethod
     def gains(cost, n):
@@ -175,6 +173,43 @@ class WeakerAssumptions(unittest.TestCase):
                 self.assertFalse(pays)
             seen.add((beta <= 4 * mu / n ** 2, pays))
         self.assertEqual(seen, {(True, False), (False, False), (False, True)})
+
+    def test_extra_repair_counts_only_up_to_the_next_one(self):
+        rng = random.Random(7)
+        for _ in range(300):
+            n = rng.randint(3, 8)
+            table = [[rng.uniform(0, 5) for _ in range(n)] for _ in range(n)]
+            k = rng.randint(1, n - 2)
+            b = rng.randint(k + 1, n - 1)
+            rest = [t for t in range(1, n) if (t < k or t > b) and rng.random() < 0.5]
+            cost = lambda t: sum(table[self.last(t, j)][j] for j in range(n))  # noqa: E731
+            before = self.last(rest, k)
+            self.assertAlmostEqual(cost([*rest, b]) - cost([*rest, b, k]),
+                                   sum(table[before][j] - table[k][j] for j in range(k, b)))
+
+    def test_debts_that_add_up_are_judged_apart(self):
+        rng = random.Random(8)
+        for _ in range(200):
+            n = rng.randint(2, 6)
+            parts = [[[rng.uniform(0, 3) for _ in range(n)] for _ in range(n)] for _ in range(3)]
+            plan = [[k for k in range(1, n) if rng.random() < 0.5] for _ in parts]
+            one = lambda i, t: sum(parts[i][self.last(t, j)][j] for j in range(n))  # noqa: E731
+            both = lambda ts: sum(sum(parts[i][self.last(t, j)][j] for i, t in enumerate(ts))  # noqa: E731
+                                  for j in range(n))
+            self.assertAlmostEqual(both([[]] * 3) - both(plan),
+                                   sum(one(i, []) - one(i, t) for i, t in enumerate(plan)))
+
+    def test_threshold_rule_on_any_cost(self):
+        rng = random.Random(9)
+        for _ in range(200):
+            first, later, r = rng.randint(1, 8), rng.randint(1, 8), rng.randint(1, 6)
+            drop, mu = rng.uniform(0.01, 0.5), rng.uniform(0.1, 4)
+            n = first + (r - 1) * later + rng.randint(0, later)
+            base = [rng.uniform(0, 5) for _ in range(n)]
+            times = [first + i * later for i in range(r)]
+            kept = sum(b - drop * sum(k <= j for k in times) for j, b in enumerate(base)) + r * mu
+            self.assertAlmostEqual(sum(base) - kept,
+                                   r * (drop * (n - first - (r - 1) * later / 2) - mu))
 
     def test_any_growth_compares_the_two_halves(self):
         rng, seen = random.Random(4), set()

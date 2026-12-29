@@ -1,88 +1,103 @@
-import AgentBudget.Maintenance
+import AgentBudget.Model
 import Mathlib.Algebra.Order.Floor.Semiring
+import Mathlib.Analysis.Real.Sqrt
 
 /-!
-# The threshold rule (section 3.5)
+# The threshold rule (section 4)
 
 The metric rises by `d` per item, fires at `θ` and falls back to `x` after maintenance, so the
 first task comes after `L₁ = θ / d` items and later ones every `L₂ = (θ - x) / d` items.
 Neither depends on what the debt costs.
+
+Each task takes a lasting amount `Δ` off the cost of every later item and costs `μ`, both in the
+same unit. The cost without maintenance is arbitrary.
 -/
 
 namespace AgentBudget
 
-variable {c₀ β μ Δ : ℝ}
+open Finset
+
+variable {β μ Δ : ℝ} {m : ℕ → ℝ} {N : ℕ}
 
 theorem fires_iff {d θ x k : ℝ} (hd : 0 < d) : θ ≤ x + d * k ↔ (θ - x) / d ≤ k := by
   rw [div_le_iff₀ hd]; constructor <;> intro h <;> linarith
 
-/-- The rule's schedule after `q + 1` tasks: `L₁` items, then a task every `L₂` items, and `m`
-items after the last task. -/
-def ruleTail (Δ : ℝ) (L₂ m : ℕ) : ℕ → List Step
-  | 0 => .repair Δ :: work m
-  | q + 1 => .repair Δ :: (work L₂ ++ ruleTail Δ L₂ m q)
+/-! ## Net saving of the rule -/
 
-def ruleSteps (Δ : ℝ) (L₁ L₂ q m : ℕ) : List Step := work L₁ ++ ruleTail Δ L₂ m q
+/-- If every task takes off a lasting amount, the saving is exact for any schedule, any cost `u`
+without maintenance and any task cost. -/
+theorem lasting_saving (u δ : ℕ → ℝ) {T : Finset ℕ} (hT : ∀ k ∈ T, k ≤ N) :
+    total (fun T j => u j - ∑ k ∈ T.filter (· ≤ j), δ k) m N ∅
+        - total (fun T j => u j - ∑ k ∈ T.filter (· ≤ j), δ k) m N T
+      = ∑ k ∈ T, (δ k * ((N : ℝ) - k) - m k) := by
+  rw [total_saving, sum_sub_distrib]
+  congr 1
+  simp only [gain, filter_empty, sum_empty, sub_zero, sub_sub_cancel, sum_filter]
+  rw [sum_comm]
+  refine sum_congr rfl fun k hk => ?_
+  rw [← sum_filter]
+  have : (range N).filter (k ≤ ·) = Ico k N := by ext j; simp [and_comm]
+  rw [this, sum_const, Nat.card_Ico, nsmul_eq_mul, Nat.cast_sub (hT k hk)]; ring
 
-theorem items_ruleSteps (L₁ L₂ q m : ℕ) :
-    items (ruleSteps Δ L₁ L₂ q m) = L₁ + q * L₂ + m := by
-  have h : items (ruleTail Δ L₂ m q) = q * L₂ + m := by
-    induction q with
-    | zero => simp [ruleTail, items]
-    | succ q ih => simp only [ruleTail, items, items_append, items_work, ih]; ring
-  rw [ruleSteps, items_append, items_work, h]; ring
-
-theorem repairs_ruleSteps (L₁ L₂ q m : ℕ) : repairs (ruleSteps Δ L₁ L₂ q m) = q + 1 := by
-  have h : repairs (ruleTail Δ L₂ m q) = q + 1 := by
-    induction q with
-    | zero => simp [ruleTail, repairs]
-    | succ q ih => simp [ruleTail, repairs, repairs_append, ih]
-  rw [ruleSteps, repairs_append, repairs_work, h, zero_add]
-
-/-- Net saving, in units of `c₀`, after the `r`-th task and before the next one, at `x` items. -/
+/-- Net saving after the `r`-th task and before the next one, at `x` items. -/
 noncomputable def net (Δ μ L₁ L₂ : ℝ) (r : ℕ) (x : ℝ) : ℝ :=
   r * (Δ * (x - L₁ - (r - 1) * L₂ / 2) - μ)
 
-theorem cost_ruleTail (p : ℝ) (L₂ m q : ℕ) :
-    cost c₀ β μ p (ruleTail Δ L₂ m q)
-      = cost c₀ β μ p (work (q * L₂ + m))
-        - c₀ * (Δ * (q * (q + 1) / 2 * L₂ + (q + 1) * m) - (q + 1) * μ) := by
-  induction q generalizing p with
-  | zero => rw [ruleTail, cost, cost_work, cost_work]; push_cast; ring
-  | succ q ih =>
-    rw [ruleTail, cost, cost_append, premium_work, ih, cost_work, cost_work, cost_work]
-    push_cast; ring
+/-- Times at which the threshold rule fires: after `L₁` items, then every `L₂` items. -/
+def ruleTimes (L₁ L₂ r : ℕ) : Finset ℕ := (range r).image fun i => L₁ + i * L₂
 
-/-- The formula for the net saving is what the item-by-item model gives. -/
-theorem rule_saving (L₁ L₂ q m : ℕ) :
-    plain c₀ β (L₁ + q * L₂ + m) - cost c₀ β μ 0 (ruleSteps Δ L₁ L₂ q m)
-      = c₀ * net Δ μ L₁ L₂ (q + 1) (L₁ + q * L₂ + m : ℕ) := by
-  rw [ruleSteps, cost_append, premium_work, cost_ruleTail, plain, cost_work, cost_work,
-    cost_work, net]
-  push_cast; ring
+/-- The formula for the net saving follows from the item-by-item costs. -/
+theorem rule_saving (u : ℕ → ℝ) (Δ μ : ℝ) {L₁ L₂ r : ℕ} (hL : 0 < L₂)
+    (hN : ∀ i < r, L₁ + i * L₂ ≤ N) :
+    total (fun T j => u j - ∑ _k ∈ T.filter (· ≤ j), Δ) (fun _ => μ) N ∅
+        - total (fun T j => u j - ∑ _k ∈ T.filter (· ≤ j), Δ) (fun _ => μ) N (ruleTimes L₁ L₂ r)
+      = net Δ μ L₁ L₂ r N := by
+  have hinj : Set.InjOn (fun i => L₁ + i * L₂) (range r : Set ℕ) := by
+    intro a _ b _ hab
+    have : a * L₂ = b * L₂ := by simpa using hab
+    exact Nat.eq_of_mul_eq_mul_right hL this
+  rw [lasting_saving u (fun _ => Δ) (by
+    intro k hk
+    obtain ⟨i, hi, rfl⟩ := mem_image.1 hk
+    exact hN i (mem_range.1 hi)), ruleTimes, sum_image hinj, net]
+  clear hN hinj
+  induction r with
+  | zero => simp
+  | succ r ih => rw [sum_range_succ, ih]; push_cast; ring
 
-/-! ## Proposition 5 (a): settling just before a trigger -/
+/-- If the drops are at least `Δ` and the tasks cost at most `μ`, the rule does at least as well
+as the formula says; so the break-even points become upper bounds. -/
+theorem lasting_saving_ge (u δ : ℕ → ℝ) (Δ μ : ℝ) {T : Finset ℕ} (hT : ∀ k ∈ T, k ≤ N)
+    (hδ : ∀ k ∈ T, Δ ≤ δ k) (hm : ∀ k ∈ T, m k ≤ μ) :
+    ∑ k ∈ T, (Δ * ((N : ℝ) - k) - μ)
+      ≤ total (fun T j => u j - ∑ k ∈ T.filter (· ≤ j), δ k) m N ∅
+        - total (fun T j => u j - ∑ k ∈ T.filter (· ≤ j), δ k) m N T := by
+  rw [lasting_saving u δ hT]
+  refine sum_le_sum fun k hk => ?_
+  have h1 : (0 : ℝ) ≤ (N : ℝ) - k := sub_nonneg.2 (by exact_mod_cast hT k hk)
+  have h2 := mul_le_mul_of_nonneg_right (hδ k hk) h1
+  linarith [hm k hk]
+
+/-! ## Settling just before a trigger -/
 
 /-- `N_θ` of the paper. -/
 noncomputable def Ntheta (Δ μ L₁ L₂ : ℝ) : ℝ := 2 * μ / Δ + L₁ - L₂
 
-theorem rule_pays_iff (hc : 0 < c₀) (hΔ : 0 < Δ) (L₁ L₂ q : ℕ) :
-    cost c₀ β μ 0 (ruleSteps Δ L₁ L₂ q L₂) < plain c₀ β (L₁ + (q + 1) * L₂)
-      ↔ Ntheta Δ μ L₁ L₂ < (L₁ + (q + 1) * L₂ : ℕ) := by
-  have hN : L₁ + (q + 1) * L₂ = L₁ + q * L₂ + L₂ := by ring
-  rw [hN, ← sub_pos, rule_saving, mul_pos_iff_of_pos_left hc, net, Ntheta,
-    mul_pos_iff_of_pos_left (by positivity)]
+theorem rule_pays_iff (u : ℕ → ℝ) (hΔ : 0 < Δ) {L₁ L₂ r : ℕ} (hL : 0 < L₂) (hr : 0 < r) :
+    total (fun T j => u j - ∑ _k ∈ T.filter (· ≤ j), Δ) (fun _ => μ) (L₁ + r * L₂) (ruleTimes L₁ L₂ r)
+        < total (fun T j => u j - ∑ _k ∈ T.filter (· ≤ j), Δ) (fun _ => μ) (L₁ + r * L₂) ∅
+      ↔ Ntheta Δ μ L₁ L₂ < (L₁ + r * L₂ : ℕ) := by
+  have hr' : (0 : ℝ) < r := by exact_mod_cast hr
+  rw [← sub_pos, rule_saving u Δ μ hL fun i hi => by
+      have := Nat.mul_le_mul_right L₂ hi.le; omega,
+    net, Ntheta, mul_pos_iff_of_pos_left hr']
   push_cast
-  have h : 2 * μ / Δ + (L₁ : ℝ) - L₂ < L₁ + q * L₂ + L₂
-      ↔ 2 * μ / Δ < q * L₂ + 2 * L₂ := by constructor <;> intro h <;> linarith
+  have h : 2 * μ / Δ + (L₁ : ℝ) - L₂ < L₁ + r * L₂ ↔ 2 * μ / Δ < r * L₂ + L₂ := by
+    constructor <;> intro h <;> linarith
   rw [h, div_lt_iff₀ hΔ]
   constructor <;> intro h <;> nlinarith
 
-/-- With full repairs every `L` items, `N_θ = 2 μ / (β L)`. -/
-theorem Ntheta_full (β μ L : ℝ) : Ntheta (β * L) μ L L = 2 * μ / (β * L) := by
-  rw [Ntheta]; ring
-
-/-! ## Proposition 5 (b): the point from which the rule stays ahead -/
+/-! ## The point from which the rule stays ahead -/
 
 /-- `ρ` of the paper: tasks needed before their price is recovered. -/
 noncomputable def rho (Δ μ L₂ : ℝ) : ℝ := 2 * μ / (Δ * L₂)
@@ -185,46 +200,7 @@ theorem NB_bounds (hΔ : 0 < Δ) (hL : 0 < L₂) (hμ : 0 < μ) :
 
 end
 
-/-! ## Consequence 2: the interval that breaks even first -/
-
-/-- The value the paper compares with the simulation, for full repairs every `L` items. -/
-noncomputable def payback (β μ L : ℝ) : ℝ :=
-  if μ / (β * L) ≤ L / 2 then L + μ / (β * L) else 2 * μ / (β * L) + L / 2
-
-theorem payback_min (hβ : 0 < β) (hμ : 0 < μ) {L : ℝ} (hL : 0 < L) :
-    payback β μ √(2 * μ / β) ≤ payback β μ L := by
-  set t := √(2 * μ / β) with ht
-  have htpos : 0 < t := Real.sqrt_pos.2 (by positivity)
-  have ht2 : t ^ 2 = 2 * μ / β := Real.sq_sqrt (by positivity)
-  have hm : μ = β * t ^ 2 / 2 := by rw [ht2]; field_simp
-  have hdiv : ∀ y : ℝ, 0 < y → μ / (β * y) = t ^ 2 / (2 * y) := by
-    intro y hy; rw [hm]; field_simp
-  have hdiv2 : ∀ y : ℝ, 0 < y → 2 * μ / (β * y) = t ^ 2 / y := by
-    intro y hy; rw [hm]; field_simp
-  have hself : t ^ 2 / (2 * t) = t / 2 := by field_simp
-  have hleft : payback β μ t = 3 / 2 * t := by
-    rw [payback, hdiv t htpos, hself, ite_eq_left le_rfl]; ring
-  rw [hleft, payback, hdiv L hL, hdiv2 L hL]
-  split_ifs with h
-  · have h1 : t ^ 2 ≤ L ^ 2 := by
-      rw [div_le_iff₀ (by positivity)] at h; nlinarith
-    have h2 : t ≤ L := by nlinarith
-    have h3 : L + t ^ 2 / (2 * L) - 3 / 2 * t = (2 * L - t) * (L - t) / (2 * L) := by
-      field_simp; ring
-    have h4 : 0 ≤ (2 * L - t) * (L - t) / (2 * L) :=
-      div_nonneg (mul_nonneg (by linarith) (by linarith)) (by positivity)
-    linarith
-  · push Not at h
-    have h1 : L ^ 2 < t ^ 2 := by
-      rw [lt_div_iff₀ (by positivity)] at h; nlinarith
-    have h2 : L < t := by nlinarith
-    have h3 : t ^ 2 / L + L / 2 - 3 / 2 * t = (2 * t - L) * (t - L) / (2 * L) := by
-      field_simp; ring
-    have h4 : 0 ≤ (2 * t - L) * (t - L) / (2 * L) :=
-      div_nonneg (mul_nonneg (by linarith) (by linarith)) (by positivity)
-    linarith
-
-/-! ## Proposition 6 (b): growth that maintenance cannot repair -/
+/-! ## Growth that maintenance cannot repair -/
 
 /-- If the metric also rises by `u` per item for a reason that maintenance does not repair, then
 from item `(θ - x) / u` on it is above the threshold even right after maintenance. -/

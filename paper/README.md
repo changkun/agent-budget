@@ -1,8 +1,8 @@
 # Paper: modeling and simulation
 
 `modeling-and-simulation.pdf` (Chinese, English abstract): the cost model, its proofs, and a
-simulation that checks them. The derivations and the simulation use no measured data; one table cites
-measurements to judge the assumptions. Building it calls no model.
+simulation that applies them. The derivations and the simulation use no measured data; section 2.4
+cites measurements to explain what the model leaves open. Building it calls no model.
 
 | File | Content |
 |---|---|

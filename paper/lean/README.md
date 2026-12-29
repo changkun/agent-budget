@@ -3,12 +3,9 @@
 Lean 4 proofs of the propositions in `../modeling-and-simulation.pdf`, built on
 [Mathlib](https://github.com/leanprover-community/mathlib4).
 
-- Propositions 2 to 5 and 7 and Corollary 1 start from `Model.lean`, which defines the cost of a list
-  of steps (deliver an item, or do a maintenance task). The paper's formulas are proved from that
-  definition, not assumed.
-- Propositions 9 to 13 start from `Weak.lean`, where the cost of an item is an arbitrary function of
-  the schedule. `linear_case` shows that the first model with full repairs meets its conditions.
-- Proposition 6 and section 3.7 have their own definitions.
+All proofs about maintenance use the model in `Model.lean`: the cost of an item is an arbitrary
+function of the maintenance schedule. The example in `Linear.lean`, with cost rising in a straight
+line, is one instance of it. Proposition 9 and section 5.2 have their own definitions.
 
 ## Check them
 
@@ -32,35 +29,32 @@ than Lean's three standard ones (`propext`, `Classical.choice`, `Quot.sound`).
 
 | Paper | Theorem | File |
 |---|---|---|
-| Proposition 1 | `delivers_ge`, `delivers_le` | `Maintenance.lean` |
-| Proposition 2, equation 1 | `once_saving`, `once_pays_iff` | |
-| Extra repair between two others | `extra_repair_saving` | |
-| `N* = 2 √(μ/β)`, for a repair at any real-valued point | `exists_timing_iff` | |
-| Proposition 3 | `saving_le_runs`, `saving_le` | |
-| Corollary 1 | `never_pays`, `never_delivers_more`; the bound is sharp: `pays_above` | |
-| `β = 0`: every task loses `μ` | `zero_debt` | |
-| Proposition 4 (a) | `plain_eq`, `delivered_near_sqrt`, `delivered_asymptotic`, `delivered_double` | `Growth.lean` |
-| Proposition 4 (b) and the best interval | `periodic_cost`, `average_min` | |
-| Proposition 4 (c); a repair recovers about half | `excess_lt_two_tasks`, `recovered_le` | |
-| Proposition 5 (a) | `rule_saving`, `rule_pays_iff`, `Ntheta_full` | `Threshold.lean` |
-| Proposition 5 (b) | `stays_ahead`, `behind_before`, `NB_loose`, `NB_bounds` | |
-| Best interval for the break-even point | `payback_min` | |
-| Proposition 6 (a) | `false_trigger` (limit for many independent sessions, by the central limit theorem) | `FalseTrigger.lean` |
-| Proposition 6 (b) | `always_fires` | `Threshold.lean` |
-| Proposition 7 | `saving_split`, `unrepairable` | `Channels.lean` |
-| Section 3.7, both equations | `perDelivered_eq`, `hasDerivAt_log_perDelivered` | `Failure.lean` |
-| Proposition 9 (no assumptions) | `one_task_iff` | `Weak.lean` |
-| Proposition 10 | `saving_le_sum`, `some_schedule_pays_iff` | |
-| The three cases without synergy | `noSynergy_full`, `noSynergy_lasting`, `noSynergy_kinds` and `noSynergy_prod` | |
-| A case with synergy | `synergy_example` | |
-| Proposition 11 | `never_pays_of_rate_le`, `never_pays_partial`, `pays_of_rate_ge` | |
-| The same for tasks decided on the way | `never_pays_adaptive` | |
-| Proposition 12 | `half_test`, `some_schedule_pays_iff_half` | |
-| Proposition 13 | `rule_saving_any_growth`, `lasting_saving_ge` | |
+| Section 2.3: three cases without synergy | `noSynergy_full`, `noSynergy_lasting`, `noSynergy_kinds` and `noSynergy_prod` | `Model.lean` |
+| Section 2.3: a case with synergy | `synergy_example` | |
+| Proposition 1 | `delivers_ge`, `delivers_le`, `delivers_more` | |
+| Proposition 2 | `one_task_iff` | |
+| Proposition 3 | `extra_repair` | |
+| Proposition 4 | `saving_le_sum`, `some_schedule_pays_iff` | |
+| Proposition 5 | `never_pays_of_rate_le` | `Bounds.lean` |
+| Proposition 5, incomplete repairs | `never_pays_partial` | |
+| Proposition 5, tasks decided on the way | `never_pays_adaptive` | |
+| Proposition 6 | `half_test`, `some_schedule_pays_iff_half` | |
+| Proposition 7 | `saving_split`, `useless_kind` | `Model.lean` |
+| Proposition 8 (a), and larger drops or cheaper tasks | `rule_saving`, `lasting_saving_ge` | `Threshold.lean` |
+| Proposition 8 (b) | `rule_pays_iff` | |
+| Proposition 8 (c) | `stays_ahead`, `behind_before`, `NB_loose`, `NB_bounds` | |
+| Proposition 9 (a) | `false_trigger` (limit for many independent sessions, by the central limit theorem) | `FalseTrigger.lean` |
+| Proposition 9 (b) | `always_fires` | `Threshold.lean` |
+| Proposition 10 (a), (b) | `lin_gain`, `lin_never_pays`, `lin_pays_iff` | `Linear.lean` |
+| Proposition 10 (c) | `plain_eq`, `delivered_near_sqrt`, `delivered_asymptotic`, `delivered_double` | |
+| Proposition 10 (d); a repair recovers about half | `excess_lt_two_tasks`, `recovered_le` | |
+| Proposition 10 (e) | `periodic_cost`, `average_min` | |
+| Proposition 10 (f) | `lin_everyL`, `Ntheta_full`, `payback_min` | |
+| Section 5.2, both equations | `perDelivered_eq`, `hasDerivAt_log_perDelivered` | `Failure.lean` |
 
 ## What is not proved
 
-- Proposition 8, the usable weekly budget. It needs the renewal theorem, which Mathlib does not have.
+- Proposition 11, the usable weekly budget. It needs the renewal theorem, which Mathlib does not have.
 - The phase-averaged break-even point. It is an approximation in the paper; only the exact range
   around it is proved.
 - Anything about real codebases. The proofs show what follows from the assumptions, not that the

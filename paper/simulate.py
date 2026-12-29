@@ -266,7 +266,6 @@ def main() -> None:
     for k in range(0, 61):
         row = {"k": k}
         for s, tag in ((0.25, "a"), (0.5, "b"), (1.0, "c")):
-            row["line_" + tag] = 1 + rate[s]["total"] * k
             row["model_" + tag] = curves[s][k]
             lo = k // 4 * 4
             got = [x for r in sim[s, "none", 1.0] for x in r["cost"] if lo <= x[0] < lo + 4]

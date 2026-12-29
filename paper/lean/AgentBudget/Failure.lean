@@ -1,7 +1,7 @@
 import Mathlib.Analysis.SpecialFunctions.Log.Deriv
 
 /-!
-# Debt that acts through failures (section 3.7)
+# Debt that acts through failures (section 5.2)
 
 An implementation costs `I`; it fails with probability `f₁`. At most two debugging sessions
 follow, each costing `lam * I` and failing with probability `f₂`.

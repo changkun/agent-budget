@@ -31,10 +31,6 @@ def cost_segments(lengths, beta: float, mu: float) -> float:
     return sum(cost_plain(x, beta) for x in lengths) + (len(lengths) - 1) * mu
 
 
-def q_ratio(n: float, beta: float, mu: float, r: int) -> float:
-    return 2 * (r + 1) * mu / (beta * n * n)
-
-
 def beta_never(n: float, mu: float) -> float:
     """Below this rate no schedule of any number of maintenance tasks pays."""
     return 4 * mu / (n * n)
